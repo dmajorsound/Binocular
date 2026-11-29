@@ -43,7 +43,7 @@ def draw(s):                       # s = 1 or 2 (Retina)
         d.text((u(33), u(y + 0.4)), n, font=snf, fill="white", anchor="mm")
         for i, t in enumerate(lines):
             d.text((u(52), u(y + i * 20)), t, font=stf, fill=TEXT, anchor="lm")
-    d.text((u(24), u(394)), f"Quit {DAW} first. The installer is free and not signed by Apple, so macOS asks once.",
+    d.text((u(24), u(394)), f"Quit {DAW} first. The installer is not signed by Apple, so macOS blocks it the first time – step 2 lets it through.",
            font=f("Regular", 10.5), fill=GREY, anchor="lm")
     im = im.resize((640 * s, 420 * s), Image.LANCZOS)
     # the dmajorsound logo top right: 36 high, right edge at 616, top at 16 (doubled on Retina)
