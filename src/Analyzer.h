@@ -1,10 +1,13 @@
 // Binocular - the measuring part: multiband correlation, mono loss, offset and polarity, goniometer, loudness.
-// Runs on the audio thread. The editor reads the results without a lock (a reading may be one block old,
-// which a meter never shows); requests from the editor go through atomics.
+// The audio thread does the per-sample work (loudness, true peak, dialog, the input history). The FFT work (bands,
+// offset, polarity) runs in work(): on a worker thread when async is set, otherwise at the end of every block.
+// With no display open, only loudness and true peak run. The editor reads the results without a lock (a reading may
+// be one block old, which a meter never shows); requests from the editor go through atomics.
 #pragma once
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include <vector>
 
 namespace bn {
@@ -46,6 +49,11 @@ public:
     // ch: the input, 2 channels (L, R) or 6 (L, R, C, LFE, Ls, Rs)
     template <class Real>
     void process(const Real* const* ch, int n, const Settings& s, const Transport& t);
+
+    // the FFT work that is due (bands, offset, polarity, the held lows). Thread-safe against process().
+    void work();
+    bool async = false;                         // true: a worker thread calls work(); false: process() does
+    std::atomic<int> displays { 1 };            // open editors; 0: bands, goniometer and vectorscope rest
 
     // ---- requests from the editor
     std::atomic<bool> clearLows { false };      // the held lows start again
@@ -107,7 +115,8 @@ private:
     void longFrame(double averagingMs);
     void shortFrame(double averagingMs);
     void findOffset();
-    void endOfBlock(const Settings& s, int n);
+    void bandHolds(int hold, double dt, bool clear);
+    void totalValues(int hold, double dt, bool clear);
 
     // loudness
     void loudnessFilters();
@@ -130,7 +139,14 @@ private:
     std::vector<double> sxx, syy, sxy, sxi, cxx, cyy, cxy;          // long spectrum: smoothed powers, cross part, running sums
     std::vector<double> s2x, s2y, s2c, c2x, c2y, c2c;               // short spectrum
     int histWrite = 0, hopCount = 0, hopCount2 = 0, frameStart = 0, frameStart2 = 0, offsetTurn = 0;
-    bool longDue = false, shortDue = false, offsetDue = false;
+    bool longDue = false, shortDue = false, offsetDue = false;   // (unused; kept for the layout of setup())
+    std::vector<double> fftTmp;                 // the FFT's order, sorted back (no allocation while measuring)
+    std::mutex workLock;                        // work() and a new band layout never overlap
+    std::atomic<int> dueLong { -1 }, dueShort { -1 };   // start of the frame that is due, -1: none
+    std::atomic<long long> pendingSamples { 0 };
+    std::atomic<double> workAveraging { 300 };
+    std::atomic<int> workHold { 1 };
+    std::atomic<bool> workClear { false };
     double sxyAvg = 0, sxxAvg = 0, syyAvg = 0;  // the full signal
     double totalHeldTime = 0;
     std::array<double, 6> vecAcc {};
@@ -142,9 +158,11 @@ private:
     // loudness engine
     double kb0 = 0, kb1 = 0, kb2 = 0, ka1 = 0, ka2 = 0, hb0 = 1, hb1 = -2, hb2 = 1, ha1 = 0, ha2 = 0;
     std::array<std::array<double, 4>, 6> kState {};   // K-weighting per channel: shelf z1 z2, high-pass z1 z2
+    static constexpr int kTpTaps = 24;          // true peak: taps per phase
     int oversample = 4;
-    std::array<double, 48> tpCoef {};
-    std::array<std::array<double, 16>, 6> tpHist {};
+    std::array<double, 4 * kTpTaps> tpCoef {};  // per phase, kTpTaps each
+    std::array<std::array<double, 32>, 6> tpHist {};
+    std::array<double, 6> tpPrev1 {}, tpPrev2 {};   // the last two oversampled values (magnitude): the peak between them
     int tpWrite = 0;
     std::vector<double> slotMom, slotShort;     // per slot of the timeline
     std::vector<char> slotUsed, slotDialog;

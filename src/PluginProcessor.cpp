@@ -20,7 +20,12 @@ BinocularProcessor::BinocularProcessor()
         addParameter(p);
         params[info.number] = p;
     }
+    analyzer.displays = 0;        // the editor counts itself in
+    analyzer.async = true;        // the FFT work runs on the worker
+    worker.startThread(juce::Thread::Priority::low);
 }
+
+BinocularProcessor::~BinocularProcessor() { worker.stopThread(2000); }
 
 double BinocularProcessor::get(int number) const { return (double)params[number]->get(); }
 

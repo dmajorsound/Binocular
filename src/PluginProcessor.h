@@ -12,7 +12,7 @@ public:
     std::atomic<int> editorW { sessionW.load() }, editorH { sessionH.load() };
 
     BinocularProcessor();
-    ~BinocularProcessor() override = default;
+    ~BinocularProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -51,8 +51,21 @@ private:
     template <class Real> void process(juce::AudioBuffer<Real>& buffer);
     bn::Settings settings() const;
 
-    static constexpr int kMaxParam = 24;
+    static constexpr int kMaxParam = 32;
     juce::AudioParameterFloat* params[kMaxParam] {};
     std::vector<double> silence;               // zeros for a channel the host does not send
+
+    // the FFT work of the meter (bands, offset, polarity) off the audio thread; it rests while no window is open
+    struct Worker : juce::Thread {
+        explicit Worker(bn::Analyzer& a) : juce::Thread("Binocular analysis"), an(a) {}
+        void run() override {
+            while (!threadShouldExit()) {
+                an.work();
+                wait(an.displays.load() > 0 ? 4 : 50);
+            }
+        }
+        bn::Analyzer& an;
+    };
+    Worker worker { analyzer };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BinocularProcessor)
 };

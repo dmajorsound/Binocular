@@ -52,6 +52,10 @@ void bn::Fonts::set(float usc) {
     valueBig = make("Red Hat Mono SemiBold", 16 * usc);
     valueMid = make("Red Hat Mono SemiBold", 12 * usc);
     valueTiny = make("Red Hat Mono SemiBold", 9 * usc);
+    valueHuge = make("Red Hat Mono SemiBold", 27 * usc);
+    valueLarge = make("Red Hat Mono SemiBold", 20 * usc);
+    caps = make("Mulish SemiBold", 7.5f * usc);
+    caps.setExtraKerningFactor(0.12f);
 }
 
 // ---------------------------------------------------------------- small helpers
@@ -108,6 +112,7 @@ static const char* kMeasureNames[3] = { "Always", "Playback", "Timecode" };
 
 // ---------------------------------------------------------------- the window
 BinocularEditor::BinocularEditor(BinocularProcessor& p) : AudioProcessorEditor(&p), proc(p), an(p.analyzer) {
+    an.displays++;   // the bands, goniometer and vectorscope run while a window is open
     setOpaque(true);
     setWantsKeyboardFocus(true);
     setResizable(true, true);
@@ -118,7 +123,7 @@ BinocularEditor::BinocularEditor(BinocularProcessor& p) : AudioProcessorEditor(&
     startTimerHz(60);
 }
 
-BinocularEditor::~BinocularEditor() { stopTimer(); }
+BinocularEditor::~BinocularEditor() { stopTimer(); an.displays--; }
 
 void BinocularEditor::resized() {
     if (sizeReady) { proc.editorW = proc.sessionW = getWidth(); proc.editorH = proc.sessionH = getHeight(); }   // remembered for next time
@@ -162,20 +167,22 @@ void BinocularEditor::paint(juce::Graphics& g) {
     drawHeader(c);
 
     // the display panel
-    c.colour(th.panel); c.box(ux(16), uy(52), (648 + wx) * usc, (286 + ex) * usc, 10 * usc);
-    c.colour(th.line); c.frame(ux(16), uy(52), (648 + wx) * usc, (286 + ex) * usc, 10 * usc);
     const int view = (int)std::floor(proc.get(bn::pView) + 0.5);
+    const float panelH = (view == 3 ? 418 : 286) + ex;   // loudness: the display takes the room of the total bar and the controls
+    c.colour(th.panel); c.box(ux(16), uy(52), (648 + wx) * usc, panelH * usc, 10 * usc);
+    c.colour(th.line); c.frame(ux(16), uy(52), (648 + wx) * usc, panelH * usc, 10 * usc);
     if (view <= 1) drawBands(c);
     else if (view == 2) { if (an.channels == 6) drawVectorscope(c); else drawGoniometer(c); }
     else drawLoudness(c);
 
     // switched off: a small label at the top of the display
     if (proc.get(bn::pFreeze) >= 0.5) {
-        const float px = view == 3 ? ux(86) : view == 2 ? ux(26) : ux(16) + (648 + wx) * usc / 2 - 32 * usc;
-        c.colour(th.accent); c.box(px, uy(62), 64 * usc, 18 * usc, 9 * usc);
-        c.colour(th.accentText); c.textC(fonts.tabOn, "Paused", px + 32 * usc, uy(71));
+        const float px = view == 3 ? ux(66) : view == 2 ? ux(26) : ux(16) + (648 + wx) * usc / 2 - 32 * usc;
+        const float py = view == 3 ? uy(172) : uy(62);
+        c.colour(th.accent); c.box(px, py, 64 * usc, 18 * usc, 9 * usc);
+        c.colour(th.accentText); c.textC(fonts.tabOn, "Paused", px + 32 * usc, py + 9 * usc);
     }
-    drawTotal(c);
+    if (view != 3) drawTotal(c);
     drawControls(c);
     drawList(c);
     drawHelp(c);
@@ -652,32 +659,186 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
 // ---------------------------------------------------------------- loudness: the history graph on the left (time runs left to right,
 // now at the right edge), meters next to it, the readings and the verdict in a narrow column on the right
 void BinocularEditor::drawLoudness(bn::Canvas& c) {
+    // The loudness page, top to bottom: a slim bar (span, target, measure, reset, what to show), the four numbers that
+    // decide a delivery with their verdict, the history graph and the meters (each can be hidden), one line of the rest.
     const int p = (int)std::floor(proc.get(bn::pTarget) + 0.5);
     const int span = (int)std::floor(proc.get(bn::pSpan) + 0.5);
     const int measure = (int)std::floor(proc.get(bn::pMeasure) + 0.5);
     const Target& tg = kTargets[juce::jlimit(0, 9, p)];
     const double target = tg.lufs, tol = tg.tol;
     const int peakLimit = tg.peak;
-    const double lo = target - 26, hi = target + 6;          // the scale: the target sits at 80 % of the height
+    static const double zoomLu[5] = { 12, 18, 24, 32, 48 }, zoomGrid[5] = { 2, 3, 5, 10, 10 };
+    const int zoom = juce::jlimit(0, 4, (int)std::floor(proc.get(bn::pLoudZoom) + 0.5));
+    const double R = zoomLu[zoom], gridStep = zoomGrid[zoom];
+    const double lo = target - R * 26 / 32, hi = target + R * 6 / 32;   // the target at 80 % of the height
     const bool live = an.measuring && proc.get(bn::pFreeze) < 0.5;
+    const bool showGraph = proc.get(bn::pShowGraph) >= 0.5, showMeters = proc.get(bn::pShowMeters) >= 0.5;
     const float wp = wx * usc;
-    const float divider = ux(452) + wp;                       // the graph gets all extra width
-    const float gx0 = ux(62), gx1 = divider - 128 * usc, gw = gx1 - gx0;
-    const float gy0 = uy(92), gy1 = uy(306 + ex), gh = gy1 - gy0;
-    auto map = [&](double L) { return gy1 - gh * (float)juce::jlimit(0.0, 1.0, (L - lo) / (hi - lo)); };
+    const float left = ux(26), right = ux(654) + wp;
 
-    // grid every 10 LU, the tolerance as a mint band, the target as a mint line
-    c.colour(Theme::mix(th.panel, th.mint, th.dark ? 0.10 : 0.12));
-    c.rect(gx0, map(target + tol), gw, juce::jmax(c.hair, map(target - tol) - map(target + tol)));
-    for (double v = std::ceil((lo + 0.01) / 10) * 10; v < hi - 0.5; v += 10) {
-        c.colour(th.grid); c.hline(gx0, map(v), gw);
-        if (std::fabs(v - target) > 2.5) { c.colour(th.dim); c.textR(fonts.axis, String((int)v), gx0 - 6 * usc, map(v)); }
+    // ---- top bar
+    const float tby = uy(62), tbh = 18 * usc;
+    float tx = left;
+    spanBox = { tx, tby, 54 * usc, tbh };
+    addHit(hSpan, tx, tby, spanBox.getWidth(), tbh);
+    dropdown(c, tx, tby, spanBox.getWidth(), tbh, hover == hSpan || listOpen == 1, kSpanNames[span], fonts.note);
+    tx += 60 * usc;
+    targetBox = { tx, tby, 128 * usc, tbh };
+    addHit(hTarget, tx, tby, targetBox.getWidth(), tbh);
+    dropdown(c, tx, tby, targetBox.getWidth(), tbh, hover == hTarget || listOpen == 3, tg.name, fonts.note);
+    tx += 134 * usc;
+    measureBox = { tx, tby, 70 * usc, tbh };
+    addHit(hMeasure, tx, tby, measureBox.getWidth(), tbh);
+    dropdown(c, tx, tby, measureBox.getWidth(), tbh, hover == hMeasure || listOpen == 2, kMeasureNames[measure], fonts.note);
+    tx += 76 * usc;
+    addHit(hLoudReset, tx, tby, 46 * usc, tbh);
+    button(c, tx, tby, 46 * usc, tbh, false, hover == hLoudReset, "Reset");
+    // right: what to show, and in 5.1 the meter order
+    const int nch = an.channels;
+    const bool filmOrder = nch == 6 && proc.get(bn::pMeterOrder) >= 0.5;
+    float rx = right;
+    rx -= 52 * usc; addHit(hShowMeters, rx, tby, 52 * usc, tbh); button(c, rx, tby, 52 * usc, tbh, showMeters, hover == hShowMeters, "Meters");
+    rx -= 54 * usc; addHit(hShowGraph, rx, tby, 50 * usc, tbh); button(c, rx, tby, 50 * usc, tbh, showGraph, hover == hShowGraph, "Graph");
+    if (nch == 6 && showMeters) {
+        rx -= 58 * usc;
+        orderBox = { rx, tby, 54 * usc, tbh };
+        addHit(hMeterOrder, rx, tby, 54 * usc, tbh);
+        dropdown(c, rx, tby, 54 * usc, tbh, hover == hMeterOrder || listOpen == 6, filmOrder ? "Film" : "ITU", fonts.note);
     }
-    for (int k = 1; k < 4; k++) { c.colour(th.grid); c.vline(gx0 + gw * k / 4, gy0, gh); }
-    c.colour(th.mint); c.rect(gx0, map(target) - 0.7f * usc, gw, juce::jmax(c.hair, 1.4f * usc));
-    c.textR(fonts.axis, String((int)target), gx0 - 6 * usc, map(target));
-    c.colour(th.line); c.hline(gx0, gy1, gw);
 
+    // ---- the verdict, as colors on the readings and as text on hover
+    const double tp = an.truePeakMax > 0 ? 20 * std::log10(an.truePeakMax) : -200;
+    const double wide = tg.film ? 20 : 15;
+    // dialog-gated targets (Netflix, Prime Video, ATSC long-form) judge the dialog once enough of it is found
+    const bool useDialog = tg.dialog && an.dialog > -70 && an.dialogShare >= 0.1;
+    const double judged = useDialog ? an.dialog : an.integrated;
+    auto judgeColour = [&](double v) {
+        return v <= -70 ? th.dim : std::fabs(v - target) <= tol ? th.mint : !tg.streaming ? th.red : v > target ? th.warn : th.blue;
+    };
+    {
+        const String name = tg.name;
+        String head, detail;
+        juce::uint32 col;
+        if (judged <= -70) {
+            col = th.dim; head = "Waiting for audio";
+            detail = live ? "measuring ..." : measure >= 1 ? "starts when the DAW plays" : "no signal yet";
+        } else {
+            const double dev = judged - target;
+            const String tolText = String::fromUTF8(" \xc2\xb1") + (tol < 1 ? "0.5" : tol < 1.5 ? "1" : "2");
+            if (tg.dialog) {
+                const String lu = oneDecimal(std::fabs(dev)) + " LU";
+                if (std::fabs(dev) <= tol) {
+                    col = th.mint; head = "On target";
+                    detail = useDialog ? "dialog " + String(dev >= 0 ? "+" : "-") + lu + " from " + String((int)target) + tolText
+                                       : "full mix " + String(dev >= 0 ? "+" : "-") + lu + ", little dialog";
+                } else {
+                    col = th.red; head = dev > 0 ? "Too loud" : "Too quiet";
+                    detail = useDialog ? "dialog " + lu + (dev > 0 ? " over " : " under ") + String((int)target) + (dev > 0 ? ", turn down" : ", turn up")
+                                       : "full mix " + lu + (dev > 0 ? " over" : " under") + ", little dialog";
+                }
+            } else if (std::fabs(dev) <= tol) {
+                col = th.mint; head = "On target";
+                detail = String(dev >= 0 ? "+" : "") + oneDecimal(dev) + " LU from " + name + " (" + String((int)target) + tolText + ")";
+            } else if (tg.streaming) {
+                if (dev > 0) { col = th.warn; head = "Turned down"; detail = name + " plays it " + oneDecimal(dev) + " dB quieter"; }
+                else { col = th.blue; head = "Below target"; detail = oneDecimal(-dev) + " LU under " + String((int)target) + ", may sound quiet"; }
+            } else {
+                col = th.red;
+                if (dev > 0) { head = "Too loud"; detail = oneDecimal(dev) + " LU over " + String((int)target) + ", turn down " + oneDecimal(dev) + " dB"; }
+                else { head = "Too quiet"; detail = oneDecimal(-dev) + " LU under " + String((int)target) + ", turn up " + oneDecimal(-dev) + " dB"; }
+            }
+        }
+        verdictColour[0] = col; verdictText[0] = head + ": " + detail + ".";
+        if (an.truePeakMax <= 0.000001) { verdictColour[1] = th.dim; verdictText[1] = "True peak: no signal yet."; }
+        else if (tp > peakLimit) { verdictColour[1] = th.red; verdictText[1] = "True peak too high: " + oneDecimal(tp) + " dBTP, " + name + " allows " + String(peakLimit) + "."; }
+        else { verdictColour[1] = th.mint; verdictText[1] = "True peak OK: " + oneDecimal(tp) + " dBTP, limit " + String(peakLimit) + "."; }
+        if (an.range < 0) { verdictColour[2] = th.dim; verdictText[2] = "Loudness range: needs a few seconds."; }
+        else if (an.range > wide) { verdictColour[2] = th.warn; verdictText[2] = "Wide loudness range: " + oneDecimal(an.range) + " LU, quiet parts may get lost."; }
+        else {
+            verdictColour[2] = th.mint;
+            verdictText[2] = "Loudness range: " + oneDecimal(an.range) + " LU, "
+                           + (an.range < 4 ? "very even." : an.range < 8 ? "even." : tg.film ? "fine for film." : "natural dynamics.");
+        }
+    }
+
+    // ---- the four numbers that decide a delivery, each with its verdict in one short line
+    {
+        const float sy = uy(88), colW = (right - left) / 4;
+        const double dev = (useDialog ? an.dialog : an.integrated) - target;
+        const String devText = String(dev >= 0 ? "+" : "") + oneDecimal(dev) + " LU";
+        struct Stat { const char* label; double v; bool has; const char* unit; juce::uint32 dot; String note; int id; };
+        String n0, n3;
+        if (an.integrated <= -70) n0 = live ? "measuring ..." : measure >= 1 ? "starts when the DAW plays" : "no signal yet";
+        else if (tg.dialog && useDialog) n0 = "full mix; " + String(tg.name) + " judges the dialog";
+        else if (tg.dialog) n0 = verdictText[0].upToFirstOccurrenceOf(":", false, false) + ", " + devText + ", little dialog";
+        else n0 = verdictText[0].upToFirstOccurrenceOf(":", false, false) + ", " + devText;
+        if (an.measuredSlots <= 0 || an.dialog <= -70) n3 = an.measuredSlots > 0 ? "no dialog found yet" : "--";
+        else if (tg.dialog && useDialog) n3 = verdictText[0].upToFirstOccurrenceOf(":", false, false) + ", " + devText;
+        else n3 = String((int)std::floor(an.dialogShare * 100 + 0.5)) + " % of the time";
+        const bool tpHas = an.truePeakMax > 0;
+        const Stat st[4] = {
+            { "INTEGRATED", an.integrated, an.integrated > -70, "LUFS",
+              an.integrated <= -70 ? th.dim : (tg.dialog && useDialog) ? th.dim : verdictColour[0], n0, hReading0 + 2 },
+            { "TRUE PEAK MAX", tp, tpHas, "dBTP", verdictColour[1],
+              !tpHas ? String("no signal yet") : tp > peakLimit ? "too high, limit " + String(peakLimit) : "OK, limit " + String(peakLimit), hReading0 + 5 },
+            { "LOUDNESS RANGE", an.range, an.range >= 0, "LU", verdictColour[2],
+              an.range < 0 ? String("needs a few seconds") : an.range > wide ? String("wide, quiet parts may get lost")
+                           : String(an.range < 4 ? "very even" : an.range < 8 ? "even" : tg.film ? "fine for film" : "natural dynamics"), hReading0 + 4 },
+            { "DIALOG", an.dialog, an.dialog > -70, "LUFS",
+              an.dialog <= -70 ? th.dim : (tg.dialog && useDialog) ? verdictColour[0] : th.muted, n3, hReading0 + 3 },
+        };
+        for (int k = 0; k < 4; k++) {
+            const auto& t = st[k];
+            const float cx = left + k * colW, px = cx + (k ? 14 * usc : 0);
+            if (k) { c.colour(th.line); c.vline(cx, sy + 2 * usc, 54 * usc); }
+            addHit(t.id, cx, sy, colW, 58 * usc);
+            c.colour(th.dim); c.textL(fonts.caps, t.label, px, sy + 5 * usc);
+            const juce::Font& vf = k == 0 ? fonts.valueHuge : fonts.valueLarge;
+            const String vs = t.has ? oneDecimal(t.v) : String("--");
+            const float vy = sy + (k == 0 ? 26 : 27) * usc;
+            c.colour(t.has ? th.text : th.dim); c.textL(vf, vs, px - 1 * usc, vy);
+            c.colour(th.dim); c.textL(fonts.tiny, t.unit, px + bn::Canvas::width(vf, vs) + 4 * usc, vy + (k == 0 ? 5 : 3.5f) * usc);
+            c.colour(t.dot); c.disc(px + 3 * usc, sy + 50 * usc, 2.6f * usc);
+            c.colour(th.muted); c.textL(fonts.tiny, t.note, px + 10 * usc, sy + 50 * usc);
+        }
+        c.colour(th.line); c.hline(left, uy(152), right - left);
+    }
+
+    // ---- the content area: graph and meters
+    const float cy0 = uy(168), cy1 = uy(428 + ex);            // the bar area; time labels and the info line below
+    const float gh = cy1 - cy0;
+    // the meters: LUFS (M, S) on the graph's scale, then the peaks (true peak, dBFS) on their own
+    const float unit = showGraph ? 1.0f : 1.0f;
+    float mScale = 1.0f;
+    const float peakStep = nch == 6 ? 12 : 14, peakW = nch == 6 ? 7 : 9;
+    const float blockW = 12 + 16 + 12 + 18 + (nch - 1) * peakStep + peakW + 26;   // units: M, gap, S, gap, peaks, scale
+    float mx0;
+    if (showMeters && showGraph) mx0 = right - blockW * usc;
+    else if (showMeters) {   // no graph: the meters get the whole width, with a LUFS scale of their own
+        mScale = juce::jmin(2.2f, (right - left - 40 * usc) / (blockW * usc));
+        mx0 = left + 40 * usc + ((right - left - 40 * usc) - blockW * usc * mScale) / 2;
+    } else mx0 = right;
+    juce::ignoreUnused(unit);
+    const float gx0 = left + 34 * usc, gx1 = showMeters && showGraph ? mx0 - 18 * usc : right, gw = gx1 - gx0;
+    auto map = [&](double L) { return cy1 - gh * (float)juce::jlimit(0.0, 1.0, (L - lo) / (hi - lo)); };
+    const float scaleX = showGraph ? gx0 : mx0 - 8 * usc;   // where the LUFS numbers sit (right-aligned)
+
+    if (showGraph || showMeters) {
+        // the LUFS scale (grid only across the graph)
+        for (double v = std::ceil((lo + 0.01) / gridStep) * gridStep; v < hi - 0.05; v += gridStep) {
+            if (showGraph) { c.colour(th.grid); c.hline(gx0, map(v), gw); }
+            if (std::fabs(v - target) > gridStep * 0.25) { c.colour(th.dim); c.textR(fonts.axis, String((int)v), scaleX - 6 * usc, map(v)); }
+        }
+        c.colour(th.mint); c.textR(fonts.axis, String((int)target), scaleX - 6 * usc, map(target));
+        addHit(hLoudScale, scaleX - 34 * usc, cy0, 34 * usc, gh);
+    }
+    if (showGraph) {
+        const float gy0 = cy0, gy1 = cy1;
+        c.colour(Theme::mix(th.panel, th.mint, th.dark ? 0.10 : 0.12));
+        c.rect(gx0, map(target + tol), gw, juce::jmax(c.hair, map(target - tol) - map(target + tol)));
+        for (int k = 1; k < 4; k++) { c.colour(th.grid); c.vline(gx0 + gw * k / 4, gy0, gh); }
+        c.colour(th.mint); c.rect(gx0, map(target) - 0.7f * usc, gw, juce::jmax(c.hair, 1.4f * usc));
+        c.colour(th.line); c.hline(gx0, gy1, gw);
     // the history: 360 steps, the oldest on the left. Filled softly, with a clean line on top in the color of each
     // moment (mint on target, amber and red louder, blue quieter). The line runs straight from step to step.
     const int newest = an.newestStep;
@@ -704,193 +865,126 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         c.colour(col);
         c.line(x0, yl, xm, y, 1.6f * usc); c.line(xm, y, x1, yr, 1.6f * usc);
     }
-    // the integrated loudness as a thin line across
-    if (an.integrated > -70 && an.integrated > lo && an.integrated < hi) { c.colour(th.text, 0.55f); c.hline(gx0, map(an.integrated), gw); }
-    // time: the span on the left, now on the right
-    c.colour(th.dim);
-    c.textL(fonts.axis, String("-") + kSpanNames[span], gx0, gy1 + 10 * usc);
-    c.textR(fonts.axis, "now", gx1, gy1 + 10 * usc);
-    addHit(hHistory, gx0, gy0, gw, gh);
-
-    // meters right of the graph: loudness (M momentary, S short-term) on the graph's scale,
-    // then the peak meters (L, R, true peak, dBFS) on their own scale
-    const float mw = 11 * usc;                               // M and S: wider than the peak meters
-    for (int k = 0; k < 2; k++) {
-        const float mx = gx1 + (12 + k * 15) * usc;
-        const double v = k == 0 ? an.momentary : an.shortTerm;
-        c.colour(th.panel2); c.box(mx, gy0, mw, gh, 3 * usc);
-        if (!th.dark) { c.colour(th.line); c.frame(mx, gy0, mw, gh, 3 * usc); }
-        if (v > lo) { const float my = map(v); c.colour(th.loudness(v, target, tol), live ? 1.0f : 0.5f); c.box(mx, my, mw, gy1 - my, 3 * usc); }
-        c.colour(th.mint); c.rect(mx - 1 * usc, map(target) - 0.7f * usc, mw + 2 * usc, juce::jmax(c.hair, 1.4f * usc));
-        c.colour(th.dim); c.textC(fonts.meter, k == 0 ? "M" : "S", mx + mw / 2, gy1 + 10 * usc);
-        addHit(hReading0 + k, mx - 3 * usc, gy0, mw + 6 * usc, gh);
-    }
-    // peaks: what came since the last frame, falling back 20 dB per second, the highest held for 2 s.
-    // Stereo: L, R. 5.1: L, R, C, LFE, Ls, Rs.
-    const bool frozen = proc.get(bn::pFreeze) >= 0.5;
-    const int nch = an.channels;
-    static const char* chNames[6] = { "L", "R", "C", "LF", "Ls", "Rs" };
-    // 5.1 order on screen: ITU (L R C LFE Ls Rs) or film (L C R Ls Rs LFE); the channels themselves stay as they are
-    static const int itu[6] = { 0, 1, 2, 3, 4, 5 }, film[6] = { 0, 2, 1, 4, 5, 3 };
-    const bool filmOrder = nch == 6 && proc.get(bn::pMeterOrder) >= 0.5;
-    const float pw = nch == 6 ? 6 * usc : 7 * usc, pstep = 10 * usc;
-    for (int slot = 0; slot < nch; slot++) {
-        const int k = filmOrder ? film[slot] : itu[slot];
-        const float v = an.peaks[(size_t)k].exchange(0.0f);
-        const double d = v > 0.000001f ? 20 * std::log10((double)v) : -120;
-        if (!frozen) {
-            peakDb[k] = juce::jmax(d, peakDb[k] - 20 * frameDt);
-            if (d >= holdDb[k]) { holdDb[k] = d; holdTime[k] = 0; }
-            else { holdTime[k] += frameDt; if (holdTime[k] > 2) holdDb[k] = juce::jmax(peakDb[k], holdDb[k] - 20 * frameDt); }
-        }
-        const float mx = gx1 + (nch == 6 ? 46 : 52) * usc + slot * pstep;
-        c.colour(th.panel2); c.box(mx, gy0, pw, gh, 3 * usc);
-        if (!th.dark) { c.colour(th.line); c.frame(mx, gy0, pw, gh, 3 * usc); }
-        if (peakDb[k] > -60) {
-            const float my = gy1 - gh * (float)juce::jmin(1.0, (peakDb[k] + 60) / 60);
-            c.colour(peakDb[k] > peakLimit ? th.red : peakDb[k] > peakLimit - 6 ? th.warn : th.mint);
-            c.box(mx, my, pw, gy1 - my, 3 * usc);
-        }
-        if (holdDb[k] > -60) {
-            c.colour(holdDb[k] > peakLimit ? th.red : th.text, 0.9f);
-            c.rect(mx, gy1 - gh * (float)juce::jmin(1.0, (holdDb[k] + 60) / 60), pw, juce::jmax(c.hair, 1.5f * usc));
-        }
-        c.colour(th.dim); c.textC(fonts.meter, chNames[k], mx + pw / 2, gy1 + 10 * usc);
-        addHit(hPeaks, mx - 1 * usc, gy0, pw + 2 * usc, gh);
-    }
-    // the peak scale, right of the peak meters
-    c.colour(th.dim);
-    for (int v : { 0, -6, -12, -24, -36, -48 }) c.textR(fonts.meter, String(v), divider - 8 * usc, gy1 - gh * (v + 60) / 60.0f);
-
-    // 5.1: the meter order, above the peak meters
-    if (nch == 6) {
-        orderBox = { gx1 + 42 * usc, uy(62), 62 * usc, 18 * usc };
-        addHit(hMeterOrder, orderBox.getX(), orderBox.getY(), orderBox.getWidth(), orderBox.getHeight());
-        dropdown(c, orderBox.getX(), orderBox.getY(), orderBox.getWidth(), orderBox.getHeight(), hover == hMeterOrder || listOpen == 6,
-                 filmOrder ? "Film" : "ITU", fonts.note);
-    }
-
-    // history span, top left
-    spanBox = { ux(26), uy(62), 54 * usc, 18 * usc };
-    addHit(hSpan, spanBox.getX(), spanBox.getY(), spanBox.getWidth(), spanBox.getHeight());
-    dropdown(c, spanBox.getX(), spanBox.getY(), spanBox.getWidth(), spanBox.getHeight(), hover == hSpan || listOpen == 1, kSpanNames[span], fonts.note);
-
-    // readings, right of a divider, compact
-    c.colour(th.line); c.vline(divider, uy(66), (258 + ex) * usc);
-    const float xl = divider + 12 * usc, xr = ux(652) + wp, xv = xr - 42 * usc;
-    const double tp = an.truePeakMax > 0 ? 20 * std::log10(an.truePeakMax) : -200;
-    const double wide = tg.film ? 20 : 15;
-    // dialog-gated targets (Netflix, Prime Video, ATSC long-form) judge the dialog once enough of it is found
-    const bool useDialog = tg.dialog && an.dialog > -70 && an.dialogShare >= 0.1;
-    const double judged = useDialog ? an.dialog : an.integrated;
-    auto judgeColour = [&](double v) {
-        return v <= -70 ? th.dim : std::fabs(v - target) <= tol ? th.mint : !tg.streaming ? th.red : v > target ? th.warn : th.blue;
-    };
-    // the two values that decide a delivery, framed at the top: integrated (blue), true peak (mint) under it
-    struct Boxed { float y, h; juce::uint32 frame; const char* label; double v; const char* unit; juce::uint32 dot; int id; };
-    const Boxed boxed[2] = {
-        { uy(66), 36 * usc, th.blue, "Integrated", an.integrated, "LUFS", useDialog ? th.dim : judgeColour(an.integrated), hReading0 + 2 },
-        { uy(108), 28 * usc, th.mint, "True peak max", tp, "dBTP", an.truePeakMax <= 0 ? th.dim : tp > peakLimit ? th.red : th.mint, hReading0 + 5 },
-    };
-    for (int k = 0; k < 2; k++) {
-        const auto& b = boxed[k];
-        const float cy = b.y + b.h / 2;
-        c.colour(b.frame); c.g.drawRoundedRectangle(xl + 0.7f * usc, b.y + 0.7f * usc, xr - xl - 1.4f * usc, b.h - 1.4f * usc, 8 * usc, 1.4f * usc);
-        c.colour(th.text); c.textL(fonts.label, b.label, xl + 10 * usc, cy);
-        const bool has = b.v > (k == 1 ? -120 : -70);
-        c.colour(th.text); c.textR(k == 0 ? fonts.valueBig : fonts.valueMid, has ? oneDecimal(b.v) : String("--"), xr - 46 * usc, cy);
-        c.colour(th.dim); c.textL(fonts.tiny, b.unit, xr - 42 * usc, cy + 0.5f * usc);
-        c.colour(b.dot); c.disc(xr - 10 * usc, cy, 3 * usc);
-        addHit(b.id, xl, b.y, xr - xl, b.h);
-    }
-    // the rest smaller, under them
-    const int rows[7] = { 0, 1, 7, 8, 3, 4, 6 };   // momentary, short-term, their maxima, dialog, range, timecode
-    for (int r = 0; r < 7; r++) {
-        const int k = rows[r];
-        const float ry = uy(148 + r * 13.0f);
-        const int id = k == 7 ? hMaxMomentary : k == 8 ? hMaxShort : k == 6 ? hTimecode : hReading0 + k;
-        addHit(id, xl, ry - 6.5f * usc, xr - xl, 13 * usc);
-        String label = k == 0 ? "Momentary" : k == 1 ? "Short-term" : k == 7 ? "Momentary max" : k == 8 ? "Short-term max"
-                     : k == 3 ? "Dialog" : k == 4 ? "Loudness range" : "Timecode";
-        if (k == 3 && an.measuredSlots > 0) label << " (" << (int)std::floor(an.dialogShare * 100 + 0.5) << " %)";
-        if (k == 6) label << " " << kFpsNames[juce::jlimit(0, 5, (int)std::floor(proc.get(bn::pFps) + 0.5))];
-        c.colour(k == 6 && (hover == id || listOpen == 4) ? th.text : th.muted); c.textL(fonts.tiny, label, xl, ry);
-        if (k != 6) {
-            const double v = k == 0 ? an.momentary : k == 1 ? an.shortTerm : k == 7 ? an.momentaryMax : k == 8 ? an.shortTermMax : k == 3 ? an.dialog : an.range;
-            const String vs = k == 4 ? (v >= 0 ? oneDecimal(v) : String("--")) : (v > -70 ? oneDecimal(v) : String("--"));
-            c.colour(k <= 1 && !live ? th.muted : th.text); c.textR(fonts.valueTiny, vs, xr - 46 * usc, ry);
-            c.colour(th.dim); c.textL(fonts.tiny, k == 4 ? "LU" : "LUFS", xr - 42 * usc, ry + 0.5f * usc);
-            juce::uint32 col;
-            if (k == 3) col = v <= -70 ? th.dim : tg.dialog ? judgeColour(v) : th.loudness(v, target, tol);
-            else if (k <= 1 || k >= 7) col = th.loudness(v, target, tol);
-            else col = an.range < 0 ? th.dim : an.range > wide ? th.warn : th.mint;
-            c.colour(col); c.disc(xr - 10 * usc, ry, 2.5f * usc);
-        } else {
-            // the DAW position as timecode (without the DAW's own start offset); click: rate and start
-            double secs = 0;
-            if (auto* ph = proc.getPlayHead()) if (auto p2 = ph->getPosition()) if (auto t = p2->getTimeInSeconds()) secs = *t;
-            tcBox = { xl, ry - 6.5f * usc, xr - xl, 13 * usc };
-            c.colour(th.blue);
-            c.textR(fonts.valueTiny, timecode(secs, juce::jlimit(0, 5, (int)std::floor(proc.get(bn::pFps) + 0.5)),
-                                              juce::jlimit(0, 2, (int)std::floor(proc.get(bn::pTcStart) + 0.5))), xr - 4 * usc, ry);
+        if (an.integrated > -70 && an.integrated > lo && an.integrated < hi) { c.colour(th.text, 0.55f); c.hline(gx0, map(an.integrated), gw); }
+        c.colour(th.dim);
+        c.textL(fonts.axis, String("-") + kSpanNames[span], gx0, gy1 + 10 * usc);
+        c.textR(fonts.axis, "now", gx1, gy1 + 10 * usc);
+        addHit(hHistory, gx0, gy0, gw, gh);
+        // crosshair: the mouse over the graph shows the time and the loudness of that step
+        if (hover == hHistory && listOpen == 0) {
+            const int k = juce::jlimit(0, N - 1, (int)std::floor((mousePos.x - gx0) / cw));
+            const float xm = gx0 + (k + 0.5f) * cw;
+            c.colour(th.text, 0.35f); c.vline(xm, gy0, gh);
+            const int st = (newest + 1 + k) % N;
+            const double e = an.stepEnergy[(size_t)st], cnt = an.stepCount[(size_t)st];
+            const double secsAgo = (N - 1 - k) * (bn::Analyzer::spanSlots(span) / (double)N) * 0.1;
+            const int sa = (int)std::floor(secsAgo + 0.5);
+            const String when = sa == 0 ? String("now") : sa >= 3600 ? String::formatted("-%d:%02d:%02d", sa / 3600, sa / 60 % 60, sa % 60)
+                                                                     : String::formatted("-%d:%02d", sa / 60, sa % 60);
+            const bool has = newest >= 0 && cnt > 0 && e > 0;
+            const double L = has ? -0.691 + 10 * std::log10(e / cnt) : -200;
+            const String val = has ? oneDecimal(L) + " LUFS" : String("--");
+            if (has && L > lo && L < hi) { c.colour(th.loudness(L, target, tol)); c.disc(xm, map(L), 3 * usc); }
+            const float bw = juce::jmax(bn::Canvas::width(fonts.valueTiny, val), bn::Canvas::width(fonts.tiny, when)) + 14 * usc, bh = 30 * usc;
+            float bx = xm + 8 * usc; if (bx + bw > gx1) bx = xm - 8 * usc - bw;
+            const float by = gy0 + 6 * usc;
+            c.colour(th.panel2); c.box(bx, by, bw, bh, 6 * usc);
+            c.colour(th.line); c.frame(bx, by, bw, bh, 6 * usc);
+            c.colour(th.muted); c.textL(fonts.tiny, when, bx + 7 * usc, by + 9 * usc);
+            c.colour(has ? th.text : th.dim); c.textL(fonts.valueTiny, val, bx + 7 * usc, by + 21 * usc);
         }
     }
-
-    // the verdict: three lines that say what the numbers mean for the chosen target
-    const String name = tg.name;
-    const float cy0 = uy(244), ch = (80 + ex) * usc;
-    c.colour(th.panel2); c.box(xl, cy0, xr - xl, ch, 10 * usc);
-    if (!th.dark) { c.colour(th.line); c.frame(xl, cy0, xr - xl, ch, 10 * usc); }
-    addHit(hVerdict, xl, cy0, xr - xl, ch);
-    for (int k = 0; k < 3; k++) {
-        const float ry = cy0 + (12 + k * 25) * usc;
-        juce::uint32 col; String head, detail;
-        if (k == 0) {
-            if (judged <= -70) {
-                col = th.dim; head = "Waiting for audio";
-                detail = live ? "measuring ..." : measure >= 1 ? "starts when the DAW plays" : "no signal yet";
-            } else {
-                const double dev = judged - target;
-                // dialog-gated targets: the dialog value; little dialog found: the full mix, and it says so
-                const String tolText = String::fromUTF8(" \xc2\xb1") + (tol < 1 ? "0.5" : tol < 1.5 ? "1" : "2");
-                if (tg.dialog) {
-                    const String lu = oneDecimal(std::fabs(dev)) + " LU";
-                    if (std::fabs(dev) <= tol) {
-                        col = th.mint; head = "On target";
-                        detail = useDialog ? "dialog " + String(dev >= 0 ? "+" : "-") + lu + " from " + String((int)target) + tolText
-                                           : "full mix " + String(dev >= 0 ? "+" : "-") + lu + ", little dialog";
-                    } else {
-                        col = th.red; head = dev > 0 ? "Too loud" : "Too quiet";
-                        detail = useDialog ? "dialog " + lu + (dev > 0 ? " over " : " under ") + String((int)target) + (dev > 0 ? ", turn down" : ", turn up")
-                                           : "full mix " + lu + (dev > 0 ? " over" : " under") + ", little dialog";
-                    }
-                } else if (std::fabs(dev) <= tol) {
-                    col = th.mint; head = "On target";
-                    detail = String(dev >= 0 ? "+" : "") + oneDecimal(dev) + " LU from " + name + " (" + String((int)target) + tolText + ")";
-                } else if (tg.streaming) {
-                    if (dev > 0) { col = th.warn; head = "Turned down"; detail = name + " plays it " + oneDecimal(dev) + " dB quieter"; }
-                    else { col = th.blue; head = "Below target"; detail = oneDecimal(-dev) + " LU under " + String((int)target) + ", may sound quiet"; }
-                } else {
-                    col = th.red;
-                    if (dev > 0) { head = "Too loud"; detail = oneDecimal(dev) + " LU over " + String((int)target) + ", turn down " + oneDecimal(dev) + " dB"; }
-                    else { head = "Too quiet"; detail = oneDecimal(-dev) + " LU under " + String((int)target) + ", turn up " + oneDecimal(-dev) + " dB"; }
-                }
+    if (showMeters) {
+        const float k = mScale;
+        const float mw = 12 * usc * k;
+        const float headY = cy0 - 8 * usc;
+        // M and S
+        c.colour(th.dim); c.textC(fonts.caps, "LUFS", mx0 + (12 + 8) * usc * k, headY);
+        for (int m = 0; m < 2; m++) {
+            const float x = mx0 + m * 28 * usc * k;
+            const double v = m == 0 ? an.momentary : an.shortTerm;
+            c.colour(th.panel2); c.box(x, cy0, mw, gh, 3 * usc);
+            if (!th.dark) { c.colour(th.line); c.frame(x, cy0, mw, gh, 3 * usc); }
+            if (v > lo) { const float my = map(v); c.colour(th.loudness(v, target, tol), live ? 1.0f : 0.5f); c.box(x, my, mw, cy1 - my, 3 * usc); }
+            c.colour(th.mint); c.rect(x - 1 * usc, map(target) - 0.7f * usc, mw + 2 * usc, juce::jmax(c.hair, 1.4f * usc));
+            c.colour(th.dim); c.textC(fonts.meter, m == 0 ? "M" : "S", x + mw / 2, cy1 + 10 * usc);
+            addHit(hReading0 + m, x - 3 * usc, cy0, mw + 6 * usc, gh);
+        }
+        // peaks: what came since the last frame, falling back 20 dB per second, the highest held for 2 s
+        const float px0 = mx0 + (12 + 16 + 12 + 18) * usc * k;
+        const float pw = peakW * usc * k, pstep = peakStep * usc * k;
+        const float pspan = (nch - 1) * pstep + pw;
+        c.colour(th.dim); c.textC(fonts.caps, nch == 6 ? "PEAK dBTP" : "PEAK", px0 + pspan / 2, headY);
+        const bool frozen = proc.get(bn::pFreeze) >= 0.5;
+        static const char* chNames[6] = { "L", "R", "C", "LF", "Ls", "Rs" };
+        static const int itu[6] = { 0, 1, 2, 3, 4, 5 }, film[6] = { 0, 2, 1, 4, 5, 3 };
+        for (int slot = 0; slot < nch; slot++) {
+            const int ch = filmOrder ? film[slot] : itu[slot];
+            const float v = an.peaks[(size_t)ch].exchange(0.0f);
+            const double d = v > 0.000001f ? 20 * std::log10((double)v) : -120;
+            if (!frozen) {
+                peakDb[ch] = juce::jmax(d, peakDb[ch] - 20 * frameDt);
+                if (d >= holdDb[ch]) { holdDb[ch] = d; holdTime[ch] = 0; }
+                else { holdTime[ch] += frameDt; if (holdTime[ch] > 2) holdDb[ch] = juce::jmax(peakDb[ch], holdDb[ch] - 20 * frameDt); }
             }
-        } else if (k == 1) {
-            if (an.truePeakMax <= 0.000001) { col = th.dim; head = "True peak"; detail = "no signal yet"; }
-            else if (tp > peakLimit) { col = th.red; head = "True peak too high"; detail = oneDecimal(tp) + " dBTP, " + name + " allows " + String(peakLimit); }
-            else { col = th.mint; head = "True peak OK"; detail = oneDecimal(tp) + " dBTP, limit " + String(peakLimit); }
-        } else {
-            if (an.range < 0) { col = th.dim; head = "Loudness range"; detail = "needs a few seconds"; }
-            else if (an.range > wide) { col = th.warn; head = "Wide loudness range"; detail = oneDecimal(an.range) + " LU, quiet parts may get lost"; }
-            else {
-                col = th.mint; head = "Loudness range";
-                detail = oneDecimal(an.range) + " LU, " + (an.range < 4 ? "very even" : an.range < 8 ? "even" : tg.film ? "fine for film" : "natural dynamics");
+            const float x = px0 + slot * pstep;
+            c.colour(th.panel2); c.box(x, cy0, pw, gh, 3 * usc);
+            if (!th.dark) { c.colour(th.line); c.frame(x, cy0, pw, gh, 3 * usc); }
+            if (peakDb[ch] > -60) {
+                const float my = cy1 - gh * (float)juce::jmin(1.0, (peakDb[ch] + 60) / 60);
+                c.colour(peakDb[ch] > peakLimit ? th.red : peakDb[ch] > peakLimit - 6 ? th.warn : th.mint);
+                c.box(x, my, pw, cy1 - my, 3 * usc);
             }
+            if (holdDb[ch] > -60) {
+                c.colour(holdDb[ch] > peakLimit ? th.red : th.text, 0.9f);
+                c.rect(x, cy1 - gh * (float)juce::jmin(1.0, (holdDb[ch] + 60) / 60), pw, juce::jmax(c.hair, 1.5f * usc));
+            }
+            c.colour(th.dim); c.textC(fonts.meter, chNames[ch], x + pw / 2, cy1 + 10 * usc);
+            addHit(hPeaks, x - 1 * usc, cy0, pw + 2 * usc, gh);
         }
-        c.colour(col); c.disc(xl + 13 * usc, ry, 3 * usc);
-        c.colour(th.text); c.textL(fonts.label, head, xl + 23 * usc, ry);
-        c.colour(th.muted); c.textL(fonts.tiny, detail, xl + 23 * usc, ry + 11 * usc);
+        c.colour(th.dim);
+        for (int v : { 0, -6, -12, -24, -36, -48 }) c.textL(fonts.meter, String(v), px0 + pspan + 6 * usc, cy1 - gh * (v + 60) / 60.0f);
+    }
+    if (!showGraph && !showMeters) {
+        c.colour(th.dim);
+        c.textC(fonts.note, "Graph and meters are hidden. Switch them on in the bar above.", (left + right) / 2, (cy0 + cy1) / 2);
+    }
+
+    // ---- one line for the rest: live values and maxima on the left, timecode and measured time on the right
+    {
+        const float ly = uy(457 + ex);
+        float x = left;
+        auto item = [&](int id, const String& label, const String& value, juce::uint32 vcol) {
+            const float w0 = bn::Canvas::width(fonts.tiny, label + " "), w1 = bn::Canvas::width(fonts.valueTiny, value);
+            addHit(id, x, ly - 7 * usc, w0 + w1, 14 * usc);
+            c.colour(th.muted); c.textL(fonts.tiny, label, x, ly);
+            c.colour(vcol); c.textL(fonts.valueTiny, value, x + w0, ly);
+            x += w0 + w1 + 14 * usc;
+        };
+        const auto lv = [](double v) { return v > -70 ? oneDecimal(v) : String("--"); };
+        item(hReading0 + 0, "Momentary", lv(an.momentary), live ? th.text : th.muted);
+        item(hReading0 + 1, "Short-term", lv(an.shortTerm), live ? th.text : th.muted);
+        item(hMaxMomentary, "Max M", lv(an.momentaryMax), th.text);
+        item(hMaxShort, "Max S", lv(an.shortTermMax), th.text);
+        c.colour(th.dim); c.textL(fonts.tiny, "LUFS", x - 10 * usc, ly);
+        // right
+        double secs = 0;
+        if (auto* ph = proc.getPlayHead()) if (auto p2 = ph->getPosition()) if (auto t = p2->getTimeInSeconds()) secs = *t;
+        const int fps = juce::jlimit(0, 5, (int)std::floor(proc.get(bn::pFps) + 0.5));
+        const int sec = an.measuredSlots / 10;
+        const String meas = (sec >= 3600 ? String::formatted("%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
+                                         : String::formatted("%d:%02d", sec / 60, sec % 60)) + " measured";
+        const float wm = bn::Canvas::width(fonts.tiny, meas);
+        addHit(hReading0 + 6, right - wm, ly - 7 * usc, wm, 14 * usc);
+        c.colour(th.muted); c.textR(fonts.tiny, meas, right, ly);
+        const String tc = timecode(secs, fps, juce::jlimit(0, 2, (int)std::floor(proc.get(bn::pTcStart) + 0.5)));
+        const String tl = String("TC ") + kFpsNames[fps] + " ";
+        const float wt = bn::Canvas::width(fonts.valueTiny, tc), wl = bn::Canvas::width(fonts.tiny, tl);
+        const float tx1 = right - wm - 16 * usc;
+        tcBox = { tx1 - wt - wl, ly - 7 * usc, wt + wl, 14 * usc };
+        addHit(hTimecode, tcBox.getX(), tcBox.getY(), tcBox.getWidth(), tcBox.getHeight());
+        c.colour(hover == hTimecode || listOpen == 4 ? th.text : th.muted); c.textL(fonts.tiny, tl, tcBox.getX(), ly);
+        c.colour(th.blue); c.textR(fonts.valueTiny, tc, tx1, ly);
     }
 }
 
@@ -969,40 +1063,13 @@ void BinocularEditor::knobDefault(int id) {
 }
 
 void BinocularEditor::drawControls(bn::Canvas& c) {
+    if ((int)std::floor(proc.get(bn::pView) + 0.5) == 3) return;   // the loudness page keeps its controls in its top bar
     const float x = ux(16), w = (648 + wx) * usc, y = uy(366 + ex), h = 104 * usc;
     const float wp = wx * usc;
     c.colour(th.panel); c.box(x, y, w, h, 10 * usc);
     c.colour(th.line); c.frame(x, y, w, h, 10 * usc);
     const float labelY = uy(382 + ex), by = uy(407 + ex), bh = 22 * usc, noteY = uy(454 + ex);
     const int view = (int)std::floor(proc.get(bn::pView) + 0.5);
-
-    if (view == 3) {
-        // target: a list of the specs, the chosen one's values next to it
-        const Target& tg = kTargets[juce::jlimit(0, 9, (int)std::floor(proc.get(bn::pTarget) + 0.5))];
-        targetBox = { ux(28), by, 150 * usc, bh };
-        c.colour(th.muted); c.textC(fonts.label, "Target", targetBox.getCentreX(), labelY);
-        addHit(hTarget, targetBox.getX(), by, targetBox.getWidth(), bh);
-        dropdown(c, targetBox.getX(), by, targetBox.getWidth(), bh, hover == hTarget || listOpen == 3, tg.name, fonts.small);
-        c.colour(th.text); c.textL(fonts.small, String::fromUTF8(tg.note), ux(190), by + bh / 2);
-        if (tg.dialog) { c.colour(th.muted); c.textL(fonts.note, "Dialog found by Binocular. For delivery, check with Dolby's meter.", targetBox.getX() + 4 * usc, noteY); }
-        // measure: Always / Playback / Timecode
-        const int m = (int)std::floor(proc.get(bn::pMeasure) + 0.5);
-        measureBox = { ux(466) + std::floor(wp * 3 / 4), by, 80 * usc, bh };
-        c.colour(th.muted); c.textC(fonts.label, "Measure", measureBox.getCentreX(), labelY);
-        addHit(hMeasure, measureBox.getX(), by, measureBox.getWidth(), bh);
-        dropdown(c, measureBox.getX(), by, measureBox.getWidth(), bh, hover == hMeasure || listOpen == 2, kMeasureNames[m], fonts.small);
-        c.colour(th.muted); c.textC(fonts.note, m == 0 ? "all the time" : m == 1 ? "while the DAW plays" : "by DAW position", measureBox.getCentreX(), noteY);
-        // measurement: reset, and how much is measured
-        const float hx = ux(572) + wp, hw = 80 * usc;
-        c.colour(th.muted); c.textC(fonts.label, "Measurement", hx + hw / 2, labelY);
-        addHit(hLoudReset, hx, by, hw, bh);
-        button(c, hx, by, hw, bh, false, hover == hLoudReset, "Reset");
-        const int sec = an.measuredSlots / 10;
-        const String t = sec >= 3600 ? String::formatted("%d:%02d:%02d measured", sec / 3600, sec / 60 % 60, sec % 60)
-                                     : String::formatted("%d:%02d measured", sec / 60, sec % 60);
-        c.colour(th.muted); c.textC(fonts.note, t, hx + hw / 2, noteY);
-        return;
-    }
 
     // Bands, Averaging, Offset, Reference, Hold. The goniometer page shows only what acts on it.
     const float ky = uy(418 + ex), kr = 17 * usc;
@@ -1078,14 +1145,14 @@ void BinocularEditor::drawList(bn::Canvas& c) {
     bool up = false;
     const auto choice = [&](int number) { return (int)std::floor(proc.get(number) + 0.5); };
     if (listOpen == 1) { for (int k = 0; k < 7; k++) items.push_back({ kSpanNames[k], false, k == choice(bn::pSpan) }); owner = spanBox; lw = 72 * usc; }
-    else if (listOpen == 2) { for (int k = 0; k < 3; k++) items.push_back({ kMeasureNames[k], false, k == choice(bn::pMeasure) }); owner = measureBox; up = true; }
+    else if (listOpen == 2) { for (int k = 0; k < 3; k++) items.push_back({ kMeasureNames[k], false, k == choice(bn::pMeasure) }); owner = measureBox; }
     else if (listOpen == 3) {
         const char* groups[3] = { "Broadcast", "Film and series", "Music streaming" };
         for (int k = 0; k < 10; k++) {
             if (k == 0 || k == 4 || k == 6) items.push_back({ groups[k == 0 ? 0 : k == 4 ? 1 : 2], true, false });
             items.push_back({ kTargets[kTargetOrder[k]].name, false, kTargetOrder[k] == choice(bn::pTarget) });
         }
-        owner = targetBox; up = true;
+        owner = targetBox;
     } else if (listOpen == 4) {
         items.push_back({ "Frame rate", true, false });
         for (int k = 0; k < 6; k++) items.push_back({ kFpsNames[k], false, k == choice(bn::pFps) });
@@ -1271,7 +1338,10 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hRange) s = "Range: how deep the mono loss scale reaches. Click for 24, 48 or 96 dB.";
     else if (hv == hReference) s = refOn ? "Reference: click to clear the line." : "Reference: keeps the current curve as a line, to compare before and after.";
     else if (hv == hOffset) s = "Offset: the time shift between the two sides, found across the spectrum. Info only, the audio is not moved.";
-    else if (hv == hTarget) s = "Target: the delivery spec the verdict and the colors judge against. Click for the list.";
+    else if (hv == hTarget) {
+        const Target& tg = kTargets[juce::jlimit(0, 9, (int)std::floor(proc.get(bn::pTarget) + 0.5))];
+        s = String(tg.name) + ": " + String::fromUTF8(tg.note) + (tg.dialog ? ". Dialog found by Binocular; for delivery, check with Dolby's meter." : ".");
+    }
     else if (listOpen == 3 && hv >= hListItem0 && hv <= hListItem0 + 9) s = String::fromUTF8(kTargets[kTargetOrder[hv - hListItem0]].note);
     else if (hv == hMaxMomentary) s = "Momentary max: the loudest 400 ms since the last reset.";
     else if (hv == hMaxShort) s = "Short-term max: the loudest 3 seconds since the last reset. Some specs limit it, e.g. for commercials.";
@@ -1290,15 +1360,18 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hLoudReset) s = "Reset: starts a new loudness measurement. Momentary, short-term, integrated, range, true peak and history.";
     else if (hv == hSpan || (listOpen == 1 && hv >= hListItem0 && hv <= hListItem0 + 6))
         s = "History: how much time the graph shows, from 1 minute up to 5 hours (a whole feature film).";
-    else if (hv == hHistory) s = "History: the loudness over time, now on the right. Mint band: target and tolerance. Amber and red louder, blue quieter.";
+    else if (hv == hHistory) s = "History: loudness over time, now on the right. Mouse wheel zooms the scale, Shift-wheel the time span.";
     else if (hv == hReading0) s = "Momentary: the loudness of the last 400 ms. The M meter next to the graph shows it too.";
     else if (hv == hReading0 + 1) s = "Short-term: the loudness of the last 3 seconds. The S meter next to the graph shows it too.";
-    else if (hv == hReading0 + 2) s = surround ? "Integrated: all of the 5.1 measured, with the EBU R128 gates (-70 LUFS, -10 LU). Surrounds +1.5 dB, LFE not counted."
-                                                 : "Integrated: the loudness of everything measured, with the EBU R128 gates (-70 LUFS, -10 LU).";
+    else if (hv == hReading0 + 2) s = verdictText[0] + (surround ? " Integrated: all of the 5.1, EBU R128 gates; surrounds +1.5 dB, no LFE."
+                                                                 : " Integrated: everything measured, with the EBU R128 gates.");
     else if (hv == hReading0 + 3) s = "Dialog: the loudness of the parts Binocular hears as dialog, and their share. Its own detector, close to Dolby's, not the same.";
-    else if (hv == hReading0 + 4) s = "Loudness range: how far the quiet and loud parts lie apart (EBU Tech 3342, 10th to 95th percentile).";
-    else if (hv == hReading0 + 5) s = "True peak max: the highest peak, also between the samples (oversampled as in ITU-R BS.1770).";
-    else if (hv == hReading0 + 6) s = "Timecode: the position of the DAW, 25 frames per second, counted from the project start.";
+    else if (hv == hReading0 + 4) s = verdictText[2] + " How far the quiet and loud parts lie apart (EBU Tech 3342, 10th to 95th percentile).";
+    else if (hv == hReading0 + 5) s = verdictText[1] + " The highest peak, also between the samples (ITU-R BS.1770).";
+    else if (hv == hReading0 + 6) s = "Measured: how long this measurement has run. Reset starts a new one.";
+    else if (hv == hShowGraph) s = "Graph: shows or hides the loudness history.";
+    else if (hv == hShowMeters) s = "Meters: shows or hides the loudness meters (M, S) and the true peak meters.";
+    else if (hv == hLoudScale) s = "Loudness scale: mouse wheel zooms (12 to 48 LU around the target). Double-click: 32 LU.";
     else if (hv == hVerdict) s = "The verdict: what the numbers mean for the chosen target.";
     else if (hv == hPeaks) s = surround ? "Peak meters: the six channels in dBFS, true peak. Red is above the target's limit."
                                          : "Peak meters: left and right in dBFS, true peak (also between the samples). Red is above the target's limit.";
@@ -1404,6 +1477,14 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
             break;
         }
         case hLoudReset: an.resetLoudness = true; break;   // a new loudness measurement
+        case hShowGraph: proc.set(bn::pShowGraph, proc.get(bn::pShowGraph) >= 0.5 ? 0 : 1); break;
+        case hShowMeters: proc.set(bn::pShowMeters, proc.get(bn::pShowMeters) >= 0.5 ? 0 : 1); break;
+        case hLoudScale: {   // double-click: the standard zoom
+            const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+            if (now - lastClickTime < 0.35 && lastClickId == id) { proc.set(bn::pLoudZoom, 3); lastClickId = 0; }
+            else { lastClickId = id; lastClickTime = now; }
+            break;
+        }
         default: break;
     }
     repaint();
@@ -1434,6 +1515,15 @@ void BinocularEditor::mouseUp(const juce::MouseEvent& e) {
 
 void BinocularEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) {
     const int id = hitAt(e.position);
+    const double step = (w.deltaY * (w.isReversed ? -1 : 1)) > 0 ? 1 : -1;
+    if (id == hHistory && e.mods.isShiftDown()) {   // Shift-wheel over the graph: the time span
+        proc.set(bn::pSpan, juce::jlimit(0.0, 6.0, std::floor(proc.get(bn::pSpan) + 0.5) - step));
+        return;
+    }
+    if (id == hHistory || id == hLoudScale) {   // wheel over the graph or its scale: zoom
+        proc.set(bn::pLoudZoom, juce::jlimit(0.0, 4.0, std::floor(proc.get(bn::pLoudZoom) + 0.5) - step));
+        return;
+    }
     if (id != hBands && id != hAveraging) return;
     const int k = (id == hBands && e.mods.isAltDown()) ? (int)hSelectivity : id;
     const double dir = (w.deltaY * (w.isReversed ? -1 : 1)) > 0 ? 1 : -1;

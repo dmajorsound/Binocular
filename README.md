@@ -1,4 +1,4 @@
-# Binocular 1.3.2 – VST3 / AU / CLAP
+# Binocular 1.4.0 – VST3 / AU / CLAP
 
 Multiband correlation meter, goniometer and loudness meter (ITU-R BS.1770 / EBU R128, with timecode measuring)
 by dmajorsound (dmajorsound.com) as VST3, CLAP and (macOS) AU.
@@ -8,12 +8,12 @@ Binocular is plain C++ (JUCE). There is no JSFX version any more.
 
 ## Install on the Mac (no programming needed)
 
-**Installer:** on GitHub, open *Releases* and download `Binocular-1.3.2-mac.dmg` (Mac) or
-`Binocular-1.3.2-win64.exe` (Windows). On the Mac, open the .dmg and follow the three steps in its window
+**Installer:** on GitHub, open *Releases* and download `Binocular-1.4.0-mac.dmg` (Mac) or
+`Binocular-1.4.0-win64.exe` (Windows). On the Mac, open the .dmg and follow the three steps in its window
 (Install, then "Blocked? Open Privacy & Security" if macOS refuses the unsigned installer, then Install again). It installs
 VST3, CLAP and (Mac) AU into the common plug-in folders. "Uninstall Binocular" in the .dmg removes it again.
 
-**Download without installer:** on GitHub, open *Actions* → the newest green run → *Artifacts* → `Binocular_1.3.2_mac`. Unzip,
+**Download without installer:** on GitHub, open *Actions* → the newest green run → *Artifacts* → `Binocular_1.4.0_mac`. Unzip,
 then copy `Binocular.vst3` into `~/Library/Audio/Plug-Ins/VST3/` and `Binocular.component` into
 `~/Library/Audio/Plug-Ins/Components/`. In REAPER: *Options → Preferences → Plug-ins → VST → Re-scan*.
 
@@ -39,12 +39,14 @@ Dolby's, not the same: for delivery, check with Dolby's meter. Singing may be ta
 
 ## Code
 
-- `src/Analyzer.*` – the measuring, on the audio thread: multiband correlation and mono loss from an FFT cross-spectrum
+- `src/Analyzer.*` – the measuring. The audio thread does loudness, true peak, dialog detection and the input
+  history; a worker thread does the FFT work (and rests while no window is open): multiband correlation and mono loss from an FFT cross-spectrum
   (long FFT for the bass, short FFT for the rest), time offset and polarity (GCC-PHAT), the goniometer buffer, and
   loudness (ITU-R BS.1770-4 K-weighting, momentary, short-term, integrated with the EBU R128 gates, loudness range
-  after EBU Tech 3342, true peak with 4x oversampling, a 5-hour timeline of 100 ms slots for timecode measuring,
+  after EBU Tech 3342, true peak with 4x oversampling (24 taps per phase, Kaiser window) and the peak between
+  the oversampled points, a 5-hour timeline of 100 ms slots for timecode measuring,
   dialog detection for the dialog-gated value), in stereo and 5.1.
-- `src/PluginProcessor.*` – parameters (IDs `s1` … `s20`, `s1` … `s13` as since the first version; `s4`, the sidechain switch, is
+- `src/PluginProcessor.*` – parameters (IDs `s1` … `s24`, `s1` … `s13` as since the first version; `s4`, the sidechain switch, is
   gone), state, audio buses (stereo or 5.1).
 - `src/PluginEditor.*`, `src/Look.h` – the window: drawn with JUCE in units of a 680 × 520 layout, scaled to any size.
 - `src/UpdateCheck.*` – the update note in the footer (GitHub releases, download and install).
@@ -54,6 +56,11 @@ Dolby's, not the same: for delivery, check with Dolby's meter. Singing may be ta
 ## Tests
 
 - `tests/update_download.cpp` – the GitHub build downloads a published installer the way the update note does.
+- `tests/ebucheck.cpp` – EBU Tech 3341 cases 1–6 (integrated, momentary, short-term, 5.0), the maxima, EBU Tech 3342
+  cases 1–4 (loudness range) and true peak (a sweep of sines from 1 kHz to 0.45 × the sample rate with random phase,
+  and phase-locked sines up to 0.45 × the sample rate, the hardest case for any oversampler), at 44.1, 48 and 96 kHz.
+  All pass: loudness within ±0.03 LU, range exact, true peak within +0.00 / −0.07 dB (EBU tolerance +0.2 / −0.4;
+  1.3 read +0.09 / −0.22 dB). Cases 7 and 8 need the EBU's own recordings and are not part of it.
 - The analyzer was checked against the earlier engine with the same test signals (4 to 256 bands, 44.1 to 192 kHz,
   block sizes 33 to 2048, offset, polarity flipped, mono, tone): every reading identical to within
   1e-13 (the goniometer buffer, now stored as float, within 3e-8). Loudness against reference signals: 1 kHz at

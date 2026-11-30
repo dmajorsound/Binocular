@@ -1,4 +1,4 @@
-// Binocular - the parameters. The IDs ("s1" ... "s20") and ranges stay as they were, so projects and automation
+// Binocular - the parameters. The IDs ("s1" ... "s24") and ranges stay as they were, so projects and automation
 // saved with earlier versions load unchanged.
 #pragma once
 
@@ -12,7 +12,7 @@ struct ParamInfo {
 };
 
 enum Param { pBands = 1, pSelectivity, pAveraging, pInputRemoved /* 4: the sidechain switch, removed */, pHold, pFreeze, pTheme, pView, pRange, pTarget, pMeasure, pSpan, pPair,
-                 pDownmix, pDmxCentre, pDmxSurround, pDmxLfe, pFps, pTcStart, pColors, pMeterOrder };
+                 pDownmix, pDmxCentre, pDmxSurround, pDmxLfe, pFps, pTcStart, pColors, pMeterOrder, pLoudZoom, pShowGraph, pShowMeters };
 
 inline constexpr ParamInfo kParams[] = {
     { pBands,       "Bands",           0, 9,    1,   7,   "4|8|12|16|24|32|48|64|128|256" },
@@ -35,6 +35,9 @@ inline constexpr ParamInfo kParams[] = {
     { pTcStart,     "Timecode start",  0, 2,    1,   0,   "00:00:00:00|01:00:00:00|10:00:00:00" },
     { pColors,      "Colors",          0, 1,    1,   0,   "Standard|Colorblind-safe" },
     { pMeterOrder,  "5.1 meter order", 0, 1,    1,   0,   "ITU|Film" },
+    { pLoudZoom,    "Loudness zoom",   0, 4,    1,   3,   "12 LU|18 LU|24 LU|32 LU|48 LU" },
+    { pShowGraph,   "Loudness graph",  0, 1,    1,   1,   "Hidden|Shown" },
+    { pShowMeters,  "Loudness meters", 0, 1,    1,   1,   "Hidden|Shown" },
 };
 inline constexpr int kNumParams = (int)(sizeof(kParams) / sizeof(kParams[0]));
 

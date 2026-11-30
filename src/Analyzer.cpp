@@ -21,6 +21,7 @@ Analyzer::Analyzer() {
     if (!fftReady) { WDL_fft_init(); fftReady = true; }
     histL.assign(65536, 0.0); histR.assign(65536, 0.0);
     fftBuf.assign(65536, 0.0);
+    fftTmp.assign(65536, 0.0);
     for (auto* v : {&sxx, &syy, &sxy, &sxi, &cxx, &cyy, &cxy}) v->assign(16400, 0.0);
     for (auto* v : {&s2x, &s2y, &s2c, &c2x, &c2y, &c2c}) v->assign(8200, 0.0);
     slotMom.assign(kSlots, 0.0); slotShort.assign(kSlots, 0.0); slotUsed.assign(kSlots, 0); slotDialog.assign(kSlots, 0);
@@ -34,7 +35,9 @@ int Analyzer::spanSlots(int span) {
 }
 
 void Analyzer::prepare(double sr, const Settings& s) {
+    std::lock_guard<std::mutex> lock(workLock);   // not on the audio thread: may wait for the worker
     sampleRate = sr;
+    dueLong = -1; dueShort = -1; pendingSamples = 0;
     std::fill(gonioX.begin(), gonioX.end(), 0.0f); std::fill(gonioY.begin(), gonioY.end(), 0.0f);
     gonioWrite = 0;
     offsetTurn = 0;
@@ -68,6 +71,7 @@ void Analyzer::setup(const Settings& s) {
     for (int i = 0; i < fftShort; i++) winShort[(size_t)i] = 0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / fftShort);
     histWrite = hopCount = hopCount2 = 0;
     longDue = shortDue = offsetDue = false;
+    dueLong = -1; dueShort = -1;
     const int binsLong = fftLong / 2, binsShort = fftShort / 2;
     for (int i = 0; i < bands; i++) {
         const double fc = lowHz * std::pow(highHz / lowHz, (i + 0.5) / bands);
@@ -117,10 +121,11 @@ void Analyzer::spectrum(int n, int start, const std::vector<double>& win, double
     }
     WDL_fft((WDL_FFT_COMPLEX*)fb, n, 0);
     // into natural order
-    std::vector<double> tmp(fb, fb + 2 * n);
+    double* tmp = fftTmp.data();
+    std::copy(fb, fb + 2 * n, tmp);
     for (int x = 0; x < n; x++) {
         const int y = WDL_fft_permute(n, x);
-        fb[2 * x] = tmp[(size_t)(2 * y)]; fb[2 * x + 1] = tmp[(size_t)(2 * y + 1)];
+        fb[2 * x] = tmp[2 * y]; fb[2 * x + 1] = tmp[2 * y + 1];
     }
     for (int k = 1; k < n / 2; k++) {
         const double a = fb[2 * k], b = fb[2 * k + 1], c = fb[2 * (n - k)], d = fb[2 * (n - k) + 1];
@@ -176,10 +181,11 @@ void Analyzer::findOffset() {
         }
     }
     // from natural order into the FFT's order, then back to time
-    std::vector<double> tmp(fb, fb + 2 * n);
+    double* tmp = fftTmp.data();
+    std::copy(fb, fb + 2 * n, tmp);
     for (int x = 0; x < n; x++) {
         const int y = WDL_fft_permute(n, x);
-        fb[2 * y] = tmp[(size_t)(2 * x)]; fb[2 * y + 1] = tmp[(size_t)(2 * x + 1)];
+        fb[2 * y] = tmp[2 * x]; fb[2 * y + 1] = tmp[2 * x + 1];
     }
     WDL_fft((WDL_FFT_COMPLEX*)fb, n, 1);
     const int lm = (int)std::floor(0.01 * sampleRate);
@@ -214,19 +220,23 @@ void Analyzer::loudnessFilters() {
     K = std::tan(kPi * 38.13547087613982 / sampleRate); Q = 0.5003270373253953;
     a0 = 1 + K / Q + K * K;
     hb0 = 1; hb1 = -2; hb2 = 1; ha1 = 2 * (K * K - 1) / a0; ha2 = (1 - K / Q + K * K) / a0;
-    // true peak: 4x oversampling up to 96 kHz, 2x above (12 taps per phase, Hann-windowed sinc)
+    // true peak: 4x oversampling up to 96 kHz, 2x above; a Kaiser-windowed sinc of 24 taps per phase (flat to 0.45 of
+    // the sample rate), and between two oversampled points the peak of the parabola through three of them
     oversample = sampleRate < 100000 ? 4 : 2;
-    const int L = 12 * oversample;
-    const double c = (L - 1) / 2.0;
+    const int L = kTpTaps * oversample;
+    const double c = (L - 1) / 2.0, beta = 8.0;
+    auto bessel0 = [](double x) { double s = 1, t = 1; for (int k = 1; k < 30; k++) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; } return s; };
+    std::array<double, 4 * kTpTaps> h {};
     for (int t = 0; t < L; t++) {
         const double x = (t - c) / oversample;
-        const double w = 0.5 - 0.5 * std::cos(2 * kPi * (t + 1) / (L + 1));
-        tpCoef[(size_t)t] = (std::fabs(x) < 0.000001 ? 1 : std::sin(kPi * x) / (kPi * x)) * w;
+        const double r = (t - c) / (c + 1);
+        const double w = bessel0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / bessel0(beta);
+        h[(size_t)t] = (std::fabs(x) < 0.000001 ? 1 : std::sin(kPi * x) / (kPi * x)) * w;
     }
-    for (int p = 0; p < oversample; p++) {   // each phase sums to 1
+    for (int p = 0; p < oversample; p++) {   // stored per phase; each phase sums to 1
         double s = 0;
-        for (int k = 0; k < 12; k++) s += tpCoef[(size_t)(p + oversample * k)];
-        for (int k = 0; k < 12; k++) tpCoef[(size_t)(p + oversample * k)] /= s;
+        for (int k = 0; k < kTpTaps; k++) s += h[(size_t)(p + oversample * k)];
+        for (int k = 0; k < kTpTaps; k++) tpCoef[(size_t)(p * kTpTaps + k)] = h[(size_t)(p + oversample * k)] / s;
     }
     // dialog detection: band-pass 250 Hz .. 3.5 kHz (RBJ, Q 0.707), the band at ~8 kHz, sub-frames of 25 ms
     auto biquad = [&](double f, bool high, double* b, double* a) {
@@ -248,6 +258,7 @@ void Analyzer::loudnessReset() {
     momCount.fill(0); momEnergy.fill(0); stCount.fill(0); stEnergy.fill(0);
     last30.fill(0); stepEnergy.fill(0); stepCount.fill(0);
     for (auto& h : tpHist) h.fill(0);
+    tpPrev1.fill(0); tpPrev2.fill(0);
     for (auto& k : kState) k.fill(0);
     std::fill(slotDialog.begin(), slotDialog.end(), 0);
     dlgCount.fill(0); dlgEnergy.fill(0); dialogSlots = 0; dialog = -200; dialogShare = 0; speechNow = false;
@@ -414,10 +425,8 @@ void Analyzer::loudnessValues() {
 
 // ---------------------------------------------------------------- per block
 // holds and the full signal, from what the last block measured
-void Analyzer::endOfBlock(const Settings& s, int n) {
-    const bool clear = clearLows.load();
-    const double dt = n / sampleRate;
-    const int hm = s.hold;
+// the held lows per band (worker side)
+void Analyzer::bandHolds(int hm, double dt, bool clear) {
     for (int i = 0; i < bands; i++) {
         const size_t b = (size_t)i;
         const double rr = corr[b];
@@ -431,7 +440,10 @@ void Analyzer::endOfBlock(const Settings& s, int n) {
             corrHeld[b] = 1; held_t[b] = 0; monoHeld[b] = 0;
         }
     }
-    // the full signal, as on a classic correlation meter
+}
+
+// the full signal, as on a classic correlation meter (audio side, cheap)
+void Analyzer::totalValues(int hm, double dt, bool clear) {
     const double dd = std::sqrt(std::fabs(sxxAvg * syyAvg));
     total = dd > kTiny ? std::max(-1.0, std::min(1.0, sxyAvg / dd)) : 0;
     levelL = 10 * std::log10(sxxAvg + kTiny);
@@ -446,12 +458,26 @@ void Analyzer::endOfBlock(const Settings& s, int n) {
     } else if (clear) {
         totalHeld = 1; totalHeldTime = 0;
     }
-    if (clear) clearLows = false;
+}
+
+void Analyzer::work() {
+    std::lock_guard<std::mutex> lock(workLock);
+    const double avg = workAveraging.load();
+    const int ss = dueShort.exchange(-1), ls = dueLong.exchange(-1);
+    if (ss >= 0) { frameStart2 = ss; shortFrame(avg); }
+    if (ls >= 0) { frameStart = ls; longFrame(avg); if ((++offsetTurn & 1) != 0) findOffset(); }   // the offset: every second long frame
+    const long long ns = pendingSamples.exchange(0);
+    const bool clear = workClear.exchange(false);
+    if (ns > 0 || clear) bandHolds(workHold.load(), ns / sampleRate, clear);
 }
 
 template <class Real>
 void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Transport& t) {
-    if (s.bandsIndex != lastBands || s.selectivity != lastSelectivity || sampleRate != lastRate || inputKey(s) != lastInput) setup(s);
+    if (s.bandsIndex != lastBands || s.selectivity != lastSelectivity || sampleRate != lastRate || inputKey(s) != lastInput) {
+        // a new band layout; the worker busy right now: next block (never wait on the audio thread)
+        std::unique_lock<std::mutex> lock(workLock, std::try_to_lock);
+        if (lock.owns_lock()) setup(s);
+    }
     const int nch = s.surround ? 6 : 2;
     if (nch != channels) { channels = nch; loudnessReset(); }   // stereo <-> 5.1: a new measurement
 
@@ -467,14 +493,12 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
     const double kav = 1 - std::exp(-1000 / (std::max(1.0, s.averagingMs) * sampleRate));
     const double vecK = 1 - std::exp(-1 / (0.03 * sampleRate));   // fast: the speaker shape moves with the music
     const bool running = !s.frozen;           // switched off: analysis stops, the display keeps the last picture
-    if (running) {
-        // the FFT work, spread over the blocks so no single block carries all of it:
-        // short frame when due, then either the offset of the last long frame or a new long frame
-        if (shortDue) { shortDue = false; shortFrame(s.averagingMs); }
-        if (offsetDue) { offsetDue = false; findOffset(); }
-        else if (longDue) { longDue = false; longFrame(s.averagingMs); offsetDue = (++offsetTurn & 1) != 0; }
-        endOfBlock(s, n);
-    }
+    const bool shown = displays.load(std::memory_order_relaxed) > 0;   // no display: bands, goniometer, vectorscope rest
+    const bool clear = clearLows.exchange(false);
+    if (clear) workClear = true;
+    workAveraging.store(s.averagingMs, std::memory_order_relaxed);
+    workHold.store(s.hold, std::memory_order_relaxed);
+    if (running) totalValues(s.hold, n / sampleRate, clear);
 
     // BS.1770 channel weights: L, R, C 1.0, Ls, Rs 1.41 (+1.5 dB), LFE not counted
     static const double weight[6] = { 1.0, 1.0, 1.0, 0.0, 1.41, 1.41 };
@@ -498,17 +522,19 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
             sxyAvg += (xl * xr - sxyAvg) * kav;
             sxxAvg += (xl * xl - sxxAvg) * kav;
             syyAvg += (xr * xr - syyAvg) * kav;
-            // goniometer: rotated by 45 degrees, mid straight up, left to the upper left
-            gonioX[(size_t)gw] = (float)((xr - xl) * 0.70711);
-            gonioY[(size_t)gw] = (float)((xl + xr) * 0.70711);
-            gw = (gw + 1) & (kGonioSize - 1);
-            // history for the FFTs (the work itself runs per block)
-            histL[(size_t)histWrite] = xl; histR[(size_t)histWrite] = xr;
-            histWrite = (histWrite + 1) & 65535;
-            if (++hopCount >= hopLong) { hopCount = 0; frameStart = (histWrite - fftLong + 65536) & 65535; longDue = true; }
-            if (++hopCount2 >= hopShort) { hopCount2 = 0; frameStart2 = (histWrite - fftShort + 65536) & 65535; shortDue = true; }
+            if (shown) {
+                // goniometer: rotated by 45 degrees, mid straight up, left to the upper left
+                gonioX[(size_t)gw] = (float)((xr - xl) * 0.70711);
+                gonioY[(size_t)gw] = (float)((xl + xr) * 0.70711);
+                gw = (gw + 1) & (kGonioSize - 1);
+                // history for the FFTs; work() picks up the frames that are due
+                histL[(size_t)histWrite] = xl; histR[(size_t)histWrite] = xr;
+                histWrite = (histWrite + 1) & 65535;
+                if (++hopCount >= hopLong) { hopCount = 0; dueLong.store((histWrite - fftLong + 65536) & 65535, std::memory_order_release); }
+                if (++hopCount2 >= hopShort) { hopCount2 = 0; dueShort.store((histWrite - fftShort + 65536) & 65535, std::memory_order_release); }
+            }
         }
-        if (running && nch == 6) {
+        if (running && shown && nch == 6) {
             // 5.1 vectorscope: levels per channel, and every 32 samples the energy vector
             for (int c = 0; c < 6; c++) { channelPower[(size_t)c] += (x[c] * x[c] - channelPower[(size_t)c]) * vecK; vecAcc[(size_t)c] += x[c] * x[c]; }
             if (++vecCount >= 32) {
@@ -570,19 +596,29 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
                 auto& hist = tpHist[(size_t)c];
                 hist[(size_t)tpWrite] = x[c];
                 double p = std::fabs(x[c]);
+                double a = tpPrev2[(size_t)c], b = tpPrev1[(size_t)c];
                 for (int ph = 0; ph < oversample; ph++) {
+                    const double* cf = tpCoef.data() + ph * kTpTaps;
                     double v = 0;
-                    for (int k = 0; k < 12; k++) v += tpCoef[(size_t)(ph + oversample * k)] * hist[(size_t)((tpWrite - k) & 15)];
-                    p = std::max(p, std::fabs(v));
+                    for (int k = 0; k < kTpTaps; k++) v += cf[k] * hist[(size_t)((tpWrite - k) & 31)];
+                    v = std::fabs(v);
+                    // b a local maximum: the top of the parabola through a, b, v
+                    const double den = 2 * b - a - v;
+                    if (b >= a && b >= v && den > 1e-12) p = std::max(p, b + (a - v) * (a - v) / (8 * den));
+                    p = std::max(p, v);
+                    a = b; b = v;
                 }
+                tpPrev2[(size_t)c] = a; tpPrev1[(size_t)c] = b;
                 pk[c] = std::max(pk[c], (float)p);
                 all = std::max(all, p);
             }
-            tpWrite = (tpWrite + 1) & 15;
+            tpWrite = (tpWrite + 1) & 31;
             if (measuring) truePeakMax = std::max(truePeakMax, all);
         }
     }
     gonioWrite.store(gw, std::memory_order_release);
+    if (running && shown) pendingSamples.fetch_add(n, std::memory_order_relaxed);
+    if (!async) work();   // no worker: the FFT work of this block right here
     // the meters take the peaks and set them back to 0
     for (int c = 0; c < nch; c++)
         if (pk[c] > peaks[(size_t)c].load(std::memory_order_relaxed)) peaks[(size_t)c].store(pk[c], std::memory_order_relaxed);

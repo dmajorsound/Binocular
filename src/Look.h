@@ -55,7 +55,7 @@ struct Theme {
 
 // Mulish for words, Red Hat Mono for numbers (both embedded); sizes are em sizes in layout units
 struct Fonts {
-    juce::Font title { juce::FontOptions() }, body { juce::FontOptions() }, axis { juce::FontOptions() }, valueSmall { juce::FontOptions() }, value { juce::FontOptions() }, tabOn { juce::FontOptions() }, label { juce::FontOptions() }, note { juce::FontOptions() }, small { juce::FontOptions() }, tiny { juce::FontOptions() }, timecode { juce::FontOptions() }, knobValue { juce::FontOptions() }, helpTitle { juce::FontOptions() }, help { juce::FontOptions() }, meter { juce::FontOptions() }, valueBig { juce::FontOptions() }, valueMid { juce::FontOptions() }, valueTiny { juce::FontOptions() };
+    juce::Font title { juce::FontOptions() }, body { juce::FontOptions() }, axis { juce::FontOptions() }, valueSmall { juce::FontOptions() }, value { juce::FontOptions() }, tabOn { juce::FontOptions() }, label { juce::FontOptions() }, note { juce::FontOptions() }, small { juce::FontOptions() }, tiny { juce::FontOptions() }, timecode { juce::FontOptions() }, knobValue { juce::FontOptions() }, helpTitle { juce::FontOptions() }, help { juce::FontOptions() }, meter { juce::FontOptions() }, valueBig { juce::FontOptions() }, valueMid { juce::FontOptions() }, valueTiny { juce::FontOptions() }, valueHuge { juce::FontOptions() }, valueLarge { juce::FontOptions() }, caps { juce::FontOptions() };
     void set(float usc);
     static juce::Font make(const char* face, float em);
 };

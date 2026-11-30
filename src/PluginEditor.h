@@ -29,7 +29,7 @@ private:
         hTheme = 13, hResetPlugin = 14, hPair0 = 15, hSurroundTag = 18, hBandsArea = 20, hTotal = 21, hGonio = 22, hBalance = 23, hWidth = 24, hVector = 25, hFrontRear = 26, hDmxCentre = 27, hDmxSurround = 28, hDmxLfe = 29, hDownmix = 37, hMeterOrder = 38,
         hTabCorr = 30, hTabMono = 31, hRange = 32, hReference = 33, hOffset = 34, hTabGonio = 35, hTabLoud = 36,
         hUpdate = 40, hHelp = 41, hManual = 42, hHelpPanel = 43, hHelpClose = 44,
-        hColors = 45, hTarget = 50, hMaxMomentary = 51, hMaxShort = 52, hTimecode = 53, hMeasure = 56, hLoudReset = 57, hSpan = 58, hHistory = 59, hList = 69, hListItem0 = 70,
+        hColors = 45, hShowGraph = 46, hLoudScale = 47, hShowMeters = 48, hTarget = 50, hMaxMomentary = 51, hMaxShort = 52, hTimecode = 53, hMeasure = 56, hLoudReset = 57, hSpan = 58, hHistory = 59, hList = 69, hListItem0 = 70,
         hReading0 = 80, hPeaks = 87, hVerdict = 89
     };
     struct HitArea { int id; juce::Rectangle<float> r; bool round; };
@@ -87,6 +87,8 @@ private:
     float dragY = 0;
     double dragValue = 0;
     int lastClickId = 0;
+    juce::String verdictText[3];                  // the loudness verdict (on target, true peak, range), shown on hover
+    juce::uint32 verdictColour[3] {};
     double lastClickTime = 0;
     bool helpOpen = false;
     int listOpen = 0;                          // 1: history span, 2: measure, 3: target, 4: timecode, 5: downmix, 6: 5.1 meter order
