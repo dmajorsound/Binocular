@@ -12,7 +12,7 @@ struct ParamInfo {
 };
 
 enum Param { pBands = 1, pSelectivity, pAveraging, pInputRemoved /* 4: the sidechain switch, removed */, pHold, pFreeze, pTheme, pView, pRange, pTarget, pMeasure, pSpan, pPair,
-                 pDownmix, pDmxCentre, pDmxSurround, pDmxLfe, pFps, pTcStart, pColors };
+                 pDownmix, pDmxCentre, pDmxSurround, pDmxLfe, pFps, pTcStart, pColors, pMeterOrder };
 
 inline constexpr ParamInfo kParams[] = {
     { pBands,       "Bands",           0, 9,    1,   7,   "4|8|12|16|24|32|48|64|128|256" },
@@ -26,7 +26,7 @@ inline constexpr ParamInfo kParams[] = {
     { pTarget,      "Loudness target", 0, 9,    1,   0,   "EBU R128|Netflix|Spotify|YouTube|Apple Music|Tidal|Amazon Prime Video|ATSC A/85|ARIB TR-B32|OP-59" },
     { pMeasure,     "Measure",         0, 2,    1,   1,   "Always|Playback|Timecode" },
     { pSpan,        "History span",    0, 6,    1,   1,   "1 min|5 min|15 min|30 min|1 h|2 h|5 h" },
-    { pPair,        "5.1 compare",     0, 2,    1,   0,   "Front|Surround|Downmix" },
+    { pPair,        "5.1 compare",     0, 2,    1,   2,   "Front|Surround|Downmix" },   // no longer used, kept so saved projects load
     { pDownmix,     "Downmix",         0, 2,    1,   0,   "ITU-R BS.775|Modern|Manual" },
     { pDmxCentre,   "Downmix centre (dB)",   -24, 3,  0.5, -3,  nullptr },
     { pDmxSurround, "Downmix surround (dB)", -24, 0,  0.5, -3,  nullptr },
@@ -34,6 +34,7 @@ inline constexpr ParamInfo kParams[] = {
     { pFps,         "Timecode rate",   0, 5,    1,   2,   "23.976|24|25|29.97 DF|29.97|30" },
     { pTcStart,     "Timecode start",  0, 2,    1,   0,   "00:00:00:00|01:00:00:00|10:00:00:00" },
     { pColors,      "Colors",          0, 1,    1,   0,   "Standard|Colorblind-safe" },
+    { pMeterOrder,  "5.1 meter order", 0, 1,    1,   0,   "ITU|Film" },
 };
 inline constexpr int kNumParams = (int)(sizeof(kParams) / sizeof(kParams[0]));
 

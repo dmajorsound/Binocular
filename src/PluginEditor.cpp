@@ -105,9 +105,6 @@ static String timecode(double secs, int fps, int start) {
 }
 static const char* kSpanNames[7] = { "1 min", "5 min", "15 min", "30 min", "1 h", "2 h", "5 h" };
 static const char* kMeasureNames[3] = { "Always", "Playback", "Timecode" };
-static const char* kPairNames[3] = { "Front", "Surround", "Downmix" };
-static const char* kPairFirst[3] = { "L", "Ls", "Lo" };
-static const char* kPairSecond[3] = { "R", "Rs", "Ro" };
 
 // ---------------------------------------------------------------- the window
 BinocularEditor::BinocularEditor(BinocularProcessor& p) : AudioProcessorEditor(&p), proc(p), an(p.analyzer) {
@@ -155,7 +152,7 @@ void BinocularEditor::paint(juce::Graphics& g) {
     altDown = juce::ModifierKeys::currentModifiers.isAltDown();
     hover = hitAt(mousePos);
     if (dragId) hover = dragId == hSelectivity ? (int)hBands : dragId;   // a knob being dragged stays lit
-    if (listOpen >= 1 && listOpen <= 4 && proc.get(bn::pView) < 2.5) listOpen = 0;
+    if (((listOpen >= 1 && listOpen <= 4) || listOpen == 6) && proc.get(bn::pView) < 2.5) listOpen = 0;
     if (listOpen == 5 && !downmixShown()) listOpen = 0;
     hits.clear();
 
@@ -231,26 +228,6 @@ void BinocularEditor::drawHeader(bn::Canvas& c) {
         c.colour(th.accent2); c.box(tagX, tagY - 6.5f * usc, tagW, 13 * usc, 6.5f * usc);
         c.colour(th.accent2Text); c.textC(fonts.tiny, tag, tagX + tagW / 2, tagY);
         addHit(hSurroundTag, tagX, tagY - 6.5f * usc, tagW, 13 * usc);
-    }
-    if (an.channels == 6 && view != 2) {
-        // 5.1: what the correlation pages compare: front, surround or the downmix (the goniometer page shows the vectorscope)
-        const int pair = (int)std::floor(proc.get(bn::pPair) + 0.5);
-        c.colour(th.panel); c.box(ux(488) + wp, uy(12), 120 * usc, 28 * usc, 14 * usc);
-        c.colour(th.line); c.frame(ux(488) + wp, uy(12), 120 * usc, 28 * usc, 14 * usc);
-        static const float segX[3] = { 491, 525, 557 }, segW[3] = { 34, 32, 48 };
-        static const char* segText[3] = { "Front", "Surr.", "Downmix" };
-        for (int k = 0; k < 3; k++) {
-            const float sx = ux(segX[k]) + wp, sw = segW[k] * usc;
-            const int id = hPair0 + k;
-            addHit(id, sx, uy(15), sw, 22 * usc);
-            if (pair == k) {
-                c.colour(th.accent2); c.box(sx, uy(15), sw, 22 * usc, 11 * usc);
-                c.colour(th.accent2Text); c.textC(fonts.label, segText[k], sx + sw / 2, uy(26.5f));
-            } else {
-                if (hover == id) { c.colour(th.hover); c.box(sx, uy(15), sw, 22 * usc, 11 * usc); }
-                c.colour(hover == id ? th.text : th.muted); c.textC(fonts.small, segText[k], sx + sw / 2, uy(26.5f));
-            }
-        }
     }
     // help: a round "?"
     const float qx = ux(627) + wp, qy = uy(26);
@@ -387,17 +364,17 @@ void BinocularEditor::drawBands(bn::Canvas& c) {
     if (dmx) drawDownmix(c, gx, gy);
 }
 
-// the 5.1 downmix that the Downmix pair compares: ITU-R BS.775 or own gains (drag up and down, double-click: -3 dB)
+// the 5.1 downmix the correlation pages measure: ITU-R BS.775 or own gains (drag up and down, double-click: -3 dB)
 bool BinocularEditor::downmixShown() const {
-    return proc.surround.load() && proc.get(bn::pView) < 1.5 && std::floor(proc.get(bn::pPair) + 0.5) == 2;
+    return proc.surround.load() && proc.get(bn::pView) < 1.5;
 }
 
 void BinocularEditor::drawDownmix(bn::Canvas& c, float x, float y) {
     const int mode = (int)std::floor(proc.get(bn::pDownmix) + 0.5);
     const bool manual = mode == 2;
     const float h = 20 * usc;
-    c.colour(th.muted); c.textL(fonts.small, "Downmix", x, y + h / 2);
-    downmixBox = { x + 58 * usc, y, 118 * usc, h };
+    c.colour(th.muted); c.textL(fonts.small, "5.1 measured as downmix", x, y + h / 2);
+    downmixBox = { x + bn::Canvas::width(fonts.small, "5.1 measured as downmix") + 8 * usc, y, 118 * usc, h };
     addHit(hDownmix, downmixBox.getX(), y, downmixBox.getWidth(), h);
     dropdown(c, downmixBox.getX(), y, downmixBox.getWidth(), h, hover == hDownmix || listOpen == 5, kDownmixNames[juce::jlimit(0, 2, mode)], fonts.small);
     float fx = downmixBox.getRight() + 14 * usc;
@@ -451,9 +428,9 @@ void BinocularEditor::drawGoniometer(bn::Canvas& c) {
     const float cx = std::floor(dx + dw / 2), cy = std::floor(dy + dh / 2);
     const bool frozen = proc.get(bn::pFreeze) >= 0.5;
     const bool surround = an.channels == 6;
-    const int pair = (int)std::floor(proc.get(bn::pPair) + 0.5);
-    const String first = surround ? kPairFirst[pair] : "L";
-    const String second = surround ? kPairSecond[pair] : "R";
+    // 5.1 is compared as a whole: its stereo downmix Lo / Ro
+    const String first = surround ? "Lo" : "L";
+    const String second = surround ? "Ro" : "R";
     // the trace draws into an image in screen pixels, which fades a little every frame (afterglow)
     const float scale = 1.0f / c.hair;
     const int S = juce::jmax(8, (int)std::floor(size * scale));
@@ -753,8 +730,12 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     const bool frozen = proc.get(bn::pFreeze) >= 0.5;
     const int nch = an.channels;
     static const char* chNames[6] = { "L", "R", "C", "LF", "Ls", "Rs" };
+    // 5.1 order on screen: ITU (L R C LFE Ls Rs) or film (L C R Ls Rs LFE); the channels themselves stay as they are
+    static const int itu[6] = { 0, 1, 2, 3, 4, 5 }, film[6] = { 0, 2, 1, 4, 5, 3 };
+    const bool filmOrder = nch == 6 && proc.get(bn::pMeterOrder) >= 0.5;
     const float pw = nch == 6 ? 6 * usc : 7 * usc, pstep = 10 * usc;
-    for (int k = 0; k < nch; k++) {
+    for (int slot = 0; slot < nch; slot++) {
+        const int k = filmOrder ? film[slot] : itu[slot];
         const float v = an.peaks[(size_t)k].exchange(0.0f);
         const double d = v > 0.000001f ? 20 * std::log10((double)v) : -120;
         if (!frozen) {
@@ -762,7 +743,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             if (d >= holdDb[k]) { holdDb[k] = d; holdTime[k] = 0; }
             else { holdTime[k] += frameDt; if (holdTime[k] > 2) holdDb[k] = juce::jmax(peakDb[k], holdDb[k] - 20 * frameDt); }
         }
-        const float mx = gx1 + (nch == 6 ? 46 : 52) * usc + k * pstep;
+        const float mx = gx1 + (nch == 6 ? 46 : 52) * usc + slot * pstep;
         c.colour(th.panel2); c.box(mx, gy0, pw, gh, 3 * usc);
         if (!th.dark) { c.colour(th.line); c.frame(mx, gy0, pw, gh, 3 * usc); }
         if (peakDb[k] > -60) {
@@ -780,6 +761,14 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     // the peak scale, right of the peak meters
     c.colour(th.dim);
     for (int v : { 0, -6, -12, -24, -36, -48 }) c.textR(fonts.meter, String(v), divider - 8 * usc, gy1 - gh * (v + 60) / 60.0f);
+
+    // 5.1: the meter order, above the peak meters
+    if (nch == 6) {
+        orderBox = { gx1 + 42 * usc, uy(62), 62 * usc, 18 * usc };
+        addHit(hMeterOrder, orderBox.getX(), orderBox.getY(), orderBox.getWidth(), orderBox.getHeight());
+        dropdown(c, orderBox.getX(), orderBox.getY(), orderBox.getWidth(), orderBox.getHeight(), hover == hMeterOrder || listOpen == 6,
+                 filmOrder ? "Film" : "ITU", fonts.note);
+    }
 
     // history span, top left
     spanBox = { ux(26), uy(62), 54 * usc, 18 * usc };
@@ -1027,9 +1016,8 @@ void BinocularEditor::drawControls(bn::Canvas& c) {
 
     // offset: info only, the audio is never moved
     const bool surround = an.channels == 6;
-    const int pair = (int)std::floor(proc.get(bn::pPair) + 0.5);
-    const String first = surround ? kPairFirst[pair] : "left";
-    const String second = surround ? kPairSecond[pair] : "right";
+    const String first = surround ? "Lo" : "left";
+    const String second = surround ? "Ro" : "right";
     const float ofx = ux(272) + std::floor(wp / 2), ofw = 140 * usc, ofy = uy(396 + ex), ofh = 46 * usc;
     c.colour(th.muted); c.textC(fonts.label, "Offset", ofx + ofw / 2, labelY);
     c.colour(th.panel2); c.box(ofx, ofy, ofw, ofh, 8 * usc);
@@ -1104,6 +1092,10 @@ void BinocularEditor::drawList(bn::Canvas& c) {
         items.push_back({ "Start", true, false });
         for (int k = 0; k < 3; k++) items.push_back({ kStartNames[k], false, k == choice(bn::pTcStart) });
         owner = { tcBox.getRight() - 120 * usc, tcBox.getY(), 120 * usc, tcBox.getHeight() };
+    } else if (listOpen == 6) {
+        items.push_back({ "ITU   L R C LFE Ls Rs", false, choice(bn::pMeterOrder) == 0 });
+        items.push_back({ "Film   L C R Ls Rs LFE", false, choice(bn::pMeterOrder) == 1 });
+        owner = orderBox; lw = 150 * usc;
     } else {
         for (int k = 0; k < 3; k++) items.push_back({ kDownmixNames[k], false, choice(bn::pDownmix) == k });
         owner = downmixBox;
@@ -1140,6 +1132,7 @@ void BinocularEditor::listPick(int k) {
     else if (listOpen == 3) proc.set(bn::pTarget, kTargetOrder[juce::jlimit(0, 9, k)]);
     else if (listOpen == 4) { if (k < 6) proc.set(bn::pFps, k); else proc.set(bn::pTcStart, k - 6); }
     else if (listOpen == 5) proc.set(bn::pDownmix, k);
+    else if (listOpen == 6) proc.set(bn::pMeterOrder, k);
 }
 
 // ---------------------------------------------------------------- help panel: over the display, a short guide and "Read Manual"
@@ -1165,7 +1158,7 @@ void BinocularEditor::drawHelp(bn::Canvas& c) {
     c.textL(fonts.small, "Goniometer: the stereo image as a trace, the correlation of the full signal below.", x, y); y += 22 * usc;
     c.textL(fonts.small, "Loudness: momentary, short-term, integrated, range and true peak against a target. The graph", x, y); y += 16 * usc;
     c.textL(fonts.small, "shows the history, as much time as set top left. Timecode measures by the DAW position.", x, y); y += 22 * usc;
-    c.textL(fonts.small, "On a 5.1 track Binocular switches to 5.1 by itself: compare front, surround or the downmix.", x, y); y += 22 * usc;
+    c.textL(fonts.small, "On a 5.1 track Binocular switches to 5.1 by itself and measures the whole 5.1.", x, y); y += 22 * usc;
     c.colour(th.muted); c.textL(fonts.small, "Move the mouse over any control: its explanation shows at the bottom left.", x, y);
     // Read Manual
     const float mw = 120 * usc, mh = 24 * usc, mx = px + pw - mw - 20 * usc, my = py + ph - mh - 16 * usc;
@@ -1246,9 +1239,6 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hAveraging) s = "Averaging: mids and highs need at least 0.1 s, the bass about 0.3 s.";
     else if (hv == hHold) s = "Hold lows: keeps the lowest reading of each band for 3 s. Shift-click holds until you click the display.";
     else if (hv == hPower) s = frozen ? "Off: the meter shows its last picture. Click to switch it on." : "On: the meter runs. Off keeps the last picture to read it. The audio always passes untouched.";
-    else if (hv == hPair0) s = "Front: compares L and R of the 5.1 track.";
-    else if (hv == hPair0 + 1) s = "Surround: compares Ls and Rs of the 5.1 track.";
-    else if (hv == hPair0 + 2) s = String::fromUTF8("Downmix: compares Lo and Ro of the stereo downmix (centre and surrounds at -3 dB, no LFE), as a stereo listener hears it.");
     else if (hv == hSurroundTag) s = surround ? "5.1: Binocular found a 5.1 track and measures all six channels. On a stereo track it measures stereo."
                                               : "Stereo: Binocular found a stereo track. On a 5.1 track it switches to 5.1 by itself.";
     else if (hv == hTheme) s = dark ? "Dark mode. Click for light." : "Light mode. Click for dark.";
@@ -1292,6 +1282,8 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hDmxCentre) s = "Center into Lo and Ro. Drag up or down, Shift for fine steps, double-click for -3 dB.";
     else if (hv == hDmxSurround) s = "Ls into Lo and Rs into Ro. Drag up or down, Shift for fine steps, double-click for -3 dB.";
     else if (hv == hDmxLfe) s = "LFE into Lo and Ro. All the way down is off. Double-click: off.";
+    else if (hv == hMeterOrder || (listOpen == 6 && hv >= hListItem0 && hv <= hListItem0 + 1))
+        s = "Meter order: ITU (L R C LFE Ls Rs) or film (L C R Ls Rs LFE). Only the order on screen changes.";
     else if (hv == hColors) s = "Colors: Colorblind-safe uses a palette that stays apart with red-green color blindness.";
     else if (hv == hMeasure || (listOpen == 2 && hv >= hListItem0 && hv <= hListItem0 + 2))
         s = "Measure: Always (everything that comes in), Playback (only while the DAW plays) or Timecode (by DAW position).";
@@ -1308,7 +1300,7 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hReading0 + 5) s = "True peak max: the highest peak, also between the samples (oversampled as in ITU-R BS.1770).";
     else if (hv == hReading0 + 6) s = "Timecode: the position of the DAW, 25 frames per second, counted from the project start.";
     else if (hv == hVerdict) s = "The verdict: what the numbers mean for the chosen target.";
-    else if (hv == hPeaks) s = surround ? "Peak meters: L, R, C, LFE, Ls, Rs in dBFS, true peak. Red is above the target's limit."
+    else if (hv == hPeaks) s = surround ? "Peak meters: the six channels in dBFS, true peak. Red is above the target's limit."
                                          : "Peak meters: left and right in dBFS, true peak (also between the samples). Red is above the target's limit.";
     else if (hv == hBandsArea && hoverBand >= 0) {
         const int b = hoverBand;
@@ -1341,7 +1333,7 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
     if (listOpen) {
         // an open list: a click picks an item or closes it, nothing below reacts
         if (id >= hListItem0 && id <= hListItem0 + 9) listPick(id - hListItem0);
-        const int owner = id == hSpan ? 1 : id == hMeasure ? 2 : id == hTarget ? 3 : id == hTimecode ? 4 : id == hDownmix ? 5 : 0;
+        const int owner = id == hSpan ? 1 : id == hMeasure ? 2 : id == hTarget ? 3 : id == hTimecode ? 4 : id == hDownmix ? 5 : id == hMeterOrder ? 6 : 0;
         listOpen = owner && owner != listOpen ? owner : 0;
         repaint();
         return;
@@ -1371,7 +1363,6 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         case hHelpClose: helpOpen = false; break;
         case hUpdate: updateClick(); break;
         case hPower: proc.set(bn::pFreeze, proc.get(bn::pFreeze) >= 0.5 ? 0 : 1); break;
-        case hPair0: case hPair0 + 1: case hPair0 + 2: proc.set(bn::pPair, id - hPair0); clear(); break;
         case hTheme: proc.set(bn::pTheme, th.dark ? 1 : 0); break;
         case hResetPlugin:
             for (const auto& info : bn::kParams)
@@ -1396,6 +1387,7 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         case hTarget: listOpen = 3; break;
         case hTimecode: listOpen = 4; break;
         case hDownmix: listOpen = 5; break;
+        case hMeterOrder: listOpen = 6; break;
         case hColors: proc.set(bn::pColors, proc.get(bn::pColors) >= 0.5 ? 0 : 1); break;
         case hDmxCentre: case hDmxSurround: case hDmxLfe: {
             const int number = id == hDmxCentre ? bn::pDmxCentre : id == hDmxSurround ? bn::pDmxSurround : bn::pDmxLfe;

@@ -26,7 +26,7 @@ private:
     // what the mouse can point at
     enum Hit {
         hNone = 0, hBands = 1, hSelectivity = 2, hAveraging = 3, hHold = 4, hPower = 10,
-        hTheme = 13, hResetPlugin = 14, hPair0 = 15, hSurroundTag = 18, hBandsArea = 20, hTotal = 21, hGonio = 22, hBalance = 23, hWidth = 24, hVector = 25, hFrontRear = 26, hDmxCentre = 27, hDmxSurround = 28, hDmxLfe = 29, hDownmix = 37,
+        hTheme = 13, hResetPlugin = 14, hPair0 = 15, hSurroundTag = 18, hBandsArea = 20, hTotal = 21, hGonio = 22, hBalance = 23, hWidth = 24, hVector = 25, hFrontRear = 26, hDmxCentre = 27, hDmxSurround = 28, hDmxLfe = 29, hDownmix = 37, hMeterOrder = 38,
         hTabCorr = 30, hTabMono = 31, hRange = 32, hReference = 33, hOffset = 34, hTabGonio = 35, hTabLoud = 36,
         hUpdate = 40, hHelp = 41, hManual = 42, hHelpPanel = 43, hHelpClose = 44,
         hColors = 45, hTarget = 50, hMaxMomentary = 51, hMaxShort = 52, hTimecode = 53, hMeasure = 56, hLoudReset = 57, hSpan = 58, hHistory = 59, hList = 69, hListItem0 = 70,
@@ -89,8 +89,8 @@ private:
     int lastClickId = 0;
     double lastClickTime = 0;
     bool helpOpen = false;
-    int listOpen = 0;                          // 1: history span, 2: measure, 3: target, 4: timecode, 5: downmix
-    juce::Rectangle<float> spanBox, measureBox, targetBox, tcBox, downmixBox;
+    int listOpen = 0;                          // 1: history span, 2: measure, 3: target, 4: timecode, 5: downmix, 6: 5.1 meter order
+    juce::Rectangle<float> spanBox, measureBox, targetBox, tcBox, downmixBox, orderBox;
     int hoverBand = -1;
 
     // reference curve (captured from the bands)

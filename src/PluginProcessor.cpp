@@ -40,7 +40,7 @@ bn::Settings BinocularProcessor::settings() const {
     s.frozen = get(bn::pFreeze) >= 0.5;
     s.measure = (int)std::floor(get(bn::pMeasure) + 0.5);
     s.span = (int)std::floor(get(bn::pSpan) + 0.5);
-    s.pair = (int)std::floor(get(bn::pPair) + 0.5);
+    s.pair = 2;   // 5.1 is measured as a whole: the correlation pages compare its stereo downmix (the old pair switch is gone)
     // the downmix the correlation pages compare in 5.1: ITU-R BS.775 (centre and surrounds -3 dB, no LFE),
     // Modern (as Pro Tools' Modern fold-down: surrounds -3 dB, LFE -10 dB; centre -3 dB) or manual
     const int dm = (int)std::floor(get(bn::pDownmix) + 0.5);
