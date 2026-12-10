@@ -56,6 +56,8 @@ Dolby's, not the same: for delivery, check with Dolby's meter. Singing may be ta
 ## Tests
 
 - `tests/update_download.cpp` – the GitHub build downloads a published installer the way the update note does.
+- Code style: `.clang-format` in the repository root (run `clang-format -i src/*.h src/*.cpp tests/*.cpp`). Every
+  file starts with a short description of what it does; every function says what it is for.
 - `tests/ebucheck.cpp` – EBU Tech 3341 cases 1–6 (integrated, momentary, short-term, 5.0), the maxima, EBU Tech 3342
   cases 1–4 (loudness range) and true peak (a sweep of sines from 1 kHz to 0.45 × the sample rate with random phase,
   and phase-locked sines up to 0.45 × the sample rate, the hardest case for any oversampler), at 44.1, 48 and 96 kHz.

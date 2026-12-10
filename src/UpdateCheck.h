@@ -1,7 +1,17 @@
-// Is there a newer Binocular, and getting it (as in OLAAF 0.8.7): asks GitHub once per host session in the
-// background; when the release has an installer for this system, the update note in the footer downloads it
-// into a folder (default: Downloads) and opens it. Without a connection nothing happens and nothing is shown.
+// =====================================================================================================================
+//  Binocular - UpdateCheck.h
+//
+//  Is there a newer Binocular, and getting it (the same way as OLAAF 0.8.7):
+//    - once per host session, a background thread asks GitHub for the newest release
+//    - if it is newer, the footer shows an update note; a click downloads the installer for this system into a folder
+//      (default: Downloads) and opens it
+//    - without a connection nothing happens and nothing is shown: the plug-in never waits for the network
+//
+//  Everything here is plain functions with internal state, safe to call from the message thread.
+// =====================================================================================================================
+
 #pragma once
+
 #include <string>
 
 namespace bn {
@@ -40,4 +50,4 @@ void openWebPage(const std::string& url);
 // for the self-test in the GitHub build: download this asset instead of the newest one
 void updateSetAssetForTest(const std::string& url);
 
-} // namespace bn
+}  // namespace bn

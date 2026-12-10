@@ -26,5 +26,5 @@ int main(int argc, char** argv) {
     }
     const juce::int64 size = juce::File(path).getSize();
     printf("downloaded %s (%lld bytes)\n", path.c_str(), (long long)size);
-    return size > 500000 ? 0 : 1;   // an installer, not an error page
+    return size > 500000 ? 0 : 1;  // an installer, not an error page
 }

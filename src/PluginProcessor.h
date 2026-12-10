@@ -1,4 +1,12 @@
+// =====================================================================================================================
+//  Binocular - PluginProcessor.h
+//
+//  The plug-in processor: owns the parameters, the analyzer and the worker thread. The editor reads the analyzer
+//  directly and changes parameters through get() / set().
+// =====================================================================================================================
+
 #pragma once
+
 #include <atomic>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Analyzer.h"
@@ -6,66 +14,88 @@
 
 class BinocularProcessor : public juce::AudioProcessor {
 public:
+    // ---- window size
     // the editor window size, remembered with the project and for the next time the window opens
     // (a new Binocular starts with the size last used in this session)
-    static inline std::atomic<int> sessionW { 680 }, sessionH { 520 };
-    std::atomic<int> editorW { sessionW.load() }, editorH { sessionH.load() };
+    static inline std::atomic<int> sessionW{680}, sessionH{520};
+    std::atomic<int> editorW{sessionW.load()}, editorH{sessionH.load()};
 
+    // ---- juce::AudioProcessor
     BinocularProcessor();
     ~BinocularProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+
     void releaseResources() override {}
+
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlock(juce::AudioBuffer<double>&, juce::MidiBuffer&) override;
+
     bool supportsDoublePrecisionProcessing() const override { return true; }
 
     juce::AudioProcessorEditor* createEditor() override;
+
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
+
     bool acceptsMidi() const override { return false; }
+
     bool producesMidi() const override { return false; }
+
     bool isMidiEffect() const override { return false; }
+
     double getTailLengthSeconds() const override { return 0.0; }
 
     int getNumPrograms() override { return 1; }
+
     int getCurrentProgram() override { return 0; }
+
     void setCurrentProgram(int) override {}
+
     const juce::String getProgramName(int) override { return {}; }
+
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    // ---- for the editor
     // a parameter by its number (bn::Param): the value, and a change from the editor (one undo step in the host)
     double get(int number) const;
     void set(int number, double value);
+
     juce::AudioParameterFloat* param(int number) const { return params[number]; }
 
-    bn::Analyzer analyzer;
-    std::atomic<bool> surround { false };        // the track is 5.1 (the host's channel layout decides)
+    bn::Analyzer analyzer;              // all the measuring (see Analyzer.h)
+    std::atomic<bool> surround{false};  // the track is 5.1 (the host's channel layout decides)
 
 private:
-    template <class Real> void process(juce::AudioBuffer<Real>& buffer);
-    bn::Settings settings() const;
+    template <class Real>
+    void process(juce::AudioBuffer<Real>& buffer);  // processBlock for 32-bit and 64-bit audio
+    bn::Settings settings() const;                  // the parameters as the analyzer needs them
+
+    // the host parameters, indexed by their number (1 .. kNumParams; 0 and removed numbers stay empty)
 
     static constexpr int kMaxParam = 32;
-    juce::AudioParameterFloat* params[kMaxParam] {};
-    std::vector<double> silence;               // zeros for a channel the host does not send
+    juce::AudioParameterFloat* params[kMaxParam]{};
+    std::vector<double> silence;  // zeros for a channel the host does not send
 
     // the FFT work of the meter (bands, offset, polarity) off the audio thread; it rests while no window is open
     struct Worker : juce::Thread {
         explicit Worker(bn::Analyzer& a) : juce::Thread("Binocular analysis"), an(a) {}
+
         void run() override {
             while (!threadShouldExit()) {
                 an.work();
                 wait(an.displays.load() > 0 ? 4 : 50);
             }
         }
+
         bn::Analyzer& an;
     };
-    Worker worker { analyzer };
+
+    Worker worker{analyzer};
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BinocularProcessor)
 };
