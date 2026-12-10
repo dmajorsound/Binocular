@@ -21,8 +21,14 @@
 
 namespace bn {
 
-static const char* kApi =
-    "https://api.github.com/repos/dmajorsound/Binocular/releases?per_page=1";  // newest, betas included
+// Where the newest release (betas included) comes from, in this order. All three answer in the shape of GitHub's API
+// ("tag_name", "html_url", "assets"). GitHub's API allows only 60 requests an hour per internet connection (a whole
+// school shares one), so it is the last resort: the first two are plain files that have no such limit.
+static const char* kSources[] = {
+    "https://dmajorsound.com/software/dl.php?t=binocular&info=release",
+    "https://raw.githubusercontent.com/dmajorsound/Collector/versions/releases/Binocular.json",
+    "https://api.github.com/repos/dmajorsound/Binocular/releases?per_page=1",
+};
 static const char* kAssetBase = "https://github.com/dmajorsound/Binocular/releases/download/";
 
 // ---- state of the check
@@ -129,22 +135,33 @@ static std::string pickAsset(const std::string& js) {
 //  The check
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Asks GitHub for the newest release (4 s timeout). Only a release on github.com that is newer than this build counts.
+// Asks for the newest release (4 s timeout per source, see kSources). Only a release on github.com that is newer than this
+// build counts.
 void updateCheckStart() {
     if (g_started.exchange(true))
         return;  // once per host session
     g_worker.check = std::thread([] {
-        juce::URL url(kApi);
-        int status = 0;
-        std::unique_ptr<juce::InputStream> in = url.createInputStream(
-            juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
-                .withExtraHeaders(
-                    "Accept: application/vnd.github+json\r\nUser-Agent: Binocular/" JucePlugin_VersionString)
-                .withConnectionTimeoutMs(4000)
-                .withStatusCode(&status));
-        if (in == nullptr || status != 200)
+        std::string js;
+        for (const char* source : kSources) {
+            if (g_quit)
+                return;
+            juce::URL url(source);
+            int status = 0;
+            std::unique_ptr<juce::InputStream> in = url.createInputStream(
+                juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+                    .withExtraHeaders(
+                        "Accept: application/vnd.github+json\r\nUser-Agent: Binocular/" JucePlugin_VersionString)
+                    .withConnectionTimeoutMs(4000)
+                    .withStatusCode(&status));
+            if (in == nullptr || status != 200)
+                continue;  // this source doesn't answer: the next one
+            js = in->readEntireStreamAsString().substring(0, 2000000).toStdString();
+            if (js.find("\"tag_name\"") != std::string::npos)
+                break;  // a release: done
+            js.clear();
+        }
+        if (js.empty())
             return;
-        const std::string js = in->readEntireStreamAsString().substring(0, 2000000).toStdString();
         const std::string tag = jsonString(js, "tag_name"), page = jsonString(js, "html_url");
         const int code = versionCode(tag);
         if (code <= versionCode(JucePlugin_VersionString) || page.compare(0, 19, "https://github.com/") != 0)
