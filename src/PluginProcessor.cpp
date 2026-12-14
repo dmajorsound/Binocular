@@ -7,6 +7,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "ErrorLog.h"
 
 // ---------------------------------------------------------------------------------------------------------------------
 //  Construction: one host parameter per entry of bn::kParams, then the worker thread for the FFT work.
@@ -37,6 +38,9 @@ BinocularProcessor::BinocularProcessor()
         params[info.number] = p;
     }
 
+    // the error log: once per DAW session; also finds sessions that ended in a crash
+    bn::logStart(juce::PluginHostType().getHostDescription());
+
     analyzer.displays = 0;  // the editor counts itself in
     analyzer.async = true;  // the FFT work runs on the worker
     worker.startThread(juce::Thread::Priority::low);
@@ -45,6 +49,15 @@ BinocularProcessor::BinocularProcessor()
 // the worker must stop before the analyzer it works on goes away
 BinocularProcessor::~BinocularProcessor() {
     worker.stopThread(2000);
+}
+
+// the worker's link to the error log
+void BinocularProcessor::Worker::logException(const char* what) {
+    bn::logError(bn::LogKind::bug, "analysis", std::string("an unexpected exception in the analysis: ") + what);
+}
+
+void BinocularProcessor::Worker::pollLog() {
+    bn::logPoll();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -183,7 +196,13 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
         ch[1] = nMain > 1 ? mainIn.getReadPointer(1) : ch[0];
     }
 
-    analyzer.process(ch, n, settings(), t);
+    // an exception here would take the DAW down: the block is skipped and the error log notes it (no locks, no files
+    // on the audio thread; the worker writes the entry)
+    try {
+        analyzer.process(ch, n, settings(), t);
+    } catch (...) {
+        bn::logFromAudioThread(bn::kAudioException);
+    }
 
     // the audio passes untouched: a mono input goes out on both sides
     if (nMain == 1 && getTotalNumOutputChannels() > 1)
@@ -222,8 +241,13 @@ void BinocularProcessor::getStateInformation(juce::MemoryBlock& dest) {
 // Reading is forgiving: unknown or removed parameters are skipped, a missing size keeps the current one.
 void BinocularProcessor::setStateInformation(const void* data, int size) {
     juce::MemoryInputStream is(data, (size_t)size, false);
-    if (is.readInt() != 0x31565352)
+    if (is.readInt() != 0x31565352) {
+        if (size > 0)
+            bn::logError(bn::LogKind::error, "project",
+                         "the settings saved in the project were not recognised (" + std::to_string(size) +
+                             " bytes); Binocular kept its current settings");
         return;
+    }
     const int count = is.readInt();
     for (int i = 0; i < count && !is.isExhausted(); i++) {
         const int number = is.readInt();

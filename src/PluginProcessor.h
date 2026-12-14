@@ -88,11 +88,21 @@ private:
 
         void run() override {
             while (!threadShouldExit()) {
-                an.work();
+                // an exception in the analysis is written to the error log instead of ending the DAW
+                try {
+                    an.work();
+                } catch (const std::exception& e) {
+                    logException(e.what());
+                } catch (...) {
+                    logException("unknown");
+                }
+                pollLog();  // writes what the audio thread reported to the error log
                 wait(an.displays.load() > 0 ? 4 : 50);
             }
         }
 
+        static void logException(const char* what);  // (PluginProcessor.cpp)
+        static void pollLog();
         bn::Analyzer& an;
     };
 
