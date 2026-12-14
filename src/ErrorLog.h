@@ -50,6 +50,8 @@ void logPoll();
 // entries in the log, and those not yet seen (newer than the last logMarkSeen)
 int logCount();
 int logUnseen();
+// of those, the serious ones (crashes and exceptions): only these make the footer note blink
+int logUnseenSevere();
 void logMarkSeen();
 
 // the log as text for support: a short header (Binocular version, format, DAW, system) and every entry

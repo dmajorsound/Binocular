@@ -66,12 +66,14 @@ int main() {
                      " cannot be written to");
     check(bn::logCount() == 2, "a repeat within 10 s is skipped");
     check(bn::logUnseen() == 2, "both entries are new");
+    check(bn::logUnseenSevere() == 1, "only the crash is serious, the failed download is not");
     bn::logMarkSeen();
     check(bn::logUnseen() == 0, "after looking, nothing is new");
 
     bn::logFromAudioThread(bn::kAudioException);
     bn::logPoll();
     check(bn::logCount() == 3 && bn::logUnseen() == 1, "an exception on the audio thread is written later");
+    check(bn::logUnseenSevere() == 1, "an exception counts as a serious problem");
 
     const juce::File out = home.getChildFile("export.txt");
     check(bn::logExport(out.getFullPathName().toStdString(), "VST3", "TestHost"), "the export is written");

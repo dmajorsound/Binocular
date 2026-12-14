@@ -162,6 +162,8 @@ private:
     void checkReadings();   // a reading that is not a number is a bug: noted in the error log (once per window)
     std::string formatName() const;  // VST3, AU, CLAP ... for the log
     bool readingBad = false, paintFailed = false;
+    int lastSevere = 0;     // serious problems not yet seen, last frame
+    double blinkUntil = 0;  // the log note blinks until then (ms counter)
 
     // ---- state
     BinocularProcessor& proc;

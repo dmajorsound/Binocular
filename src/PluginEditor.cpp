@@ -232,7 +232,7 @@ void BinocularEditor::checkReadings() {
     for (const auto& r : readings)
         if (!std::isfinite(r.v)) {
             readingBad = true;
-            bn::logError(bn::LogKind::bug, "meter",
+            bn::logError(bn::LogKind::error, "meter",
                          std::string("the ") + r.name +
                              " reading is not a number (invalid samples from the DAW, or a Binocular bug)");
             return;
@@ -1886,23 +1886,28 @@ void BinocularEditor::drawFooter(bn::Canvas& c) {
     c.colour(th.line);
     c.hline(ux(16), uy(496 + ex), (648 + wx) * usc);
     const float fy = uy(508 + ex);
-    // the error log, at the left before the version (only when it has entries): a red dot that blinks while there
-    // are entries not yet looked at ("2 errors"), afterwards a quiet dot and "Log". A click opens its menu (export,
-    // send to support).
+    // the error log, at the left before the version (only when it has entries). It keeps quiet during work: small
+    // errors (a failed update download, unreadable project settings) only show a grey dot and "Log". Serious problems
+    // (a crash, an exception) show a red dot and "1 problem"; the dot blinks slowly for 10 s when the problem is
+    // found (or the window opens with it), then stays red until the menu has been opened. A click opens the menu.
     float versionX = ux(16);
     if (const int count = bn::logCount(); count > 0) {
-        const int unseen = bn::logUnseen();
-        const String t = unseen > 0 ? String(unseen) + (unseen == 1 ? " error" : " errors") : String("Log");
+        const int severe = bn::logUnseenSevere();
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (severe > lastSevere)
+            blinkUntil = now + 10000;  // a new serious problem: blink for 10 s
+        lastSevere = severe;
+        const String t = severe > 0 ? String(severe) + (severe == 1 ? " problem" : " problems") : String("Log");
         const float tw = bn::Canvas::width(fonts.note, t);
         const float r = 3.5f * usc, dx = ux(16);
         addHit(hLog, dx - 4 * usc, fy - 9 * usc, tw + 19 * usc, 18 * usc);
         const bool hot = hover == hLog;
-        if (unseen > 0) {
+        if (severe > 0) {
             c.colour(0xF06E6E);
-            if (((int)std::floor(juce::Time::getMillisecondCounterHiRes() / 500.0)) % 2 == 0)
-                c.disc(dx + r, fy, r);  // blinks every 0.5 s
+            if (now < blinkUntil && ((int)std::floor(now / 800.0)) % 2 == 1)
+                c.ring(dx + r, fy, r, c.hair * 1.5f);  // blinking: off every other 0.8 s
             else
-                c.ring(dx + r, fy, r, c.hair * 1.5f);
+                c.disc(dx + r, fy, r);
             c.colour(th.dark ? 0xFF7A6Eu : 0xC8423Bu);
         } else {
             c.colour(hot ? th.text : th.muted);
@@ -2041,10 +2046,13 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
         else
             s = "Binocular " + v + " is out. Click to open the download page.";
     } else if (hv == hLog) {
-        const int unseen = bn::logUnseen(), count = bn::logCount();
-        s = (unseen > 0 ? String(unseen) + " new " + (unseen == 1 ? "entry" : "entries") + " in the error log"
+        const int severe = bn::logUnseenSevere(), count = bn::logCount();
+        s = (severe > 0 ? String(severe) +
+                              (severe == 1 ? " serious problem (a crash or a program error)"
+                                           : " serious problems (crashes or program errors)") +
+                              " in the error log"
                         : "Error log: " + String(count) + (count == 1 ? " entry" : " entries")) +
-            " (errors, crashes, bugs). Click to export it or send it to support@dmajorsound.com.";
+            ". Click to export it or send it to support@dmajorsound.com.";
     } else if (hv == hResetPlugin)
         s = "Reset plugin: every setting back to its default, holds, reference and loudness cleared.";
     else if (hv == hTabCorr)
@@ -2264,8 +2272,10 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         logMenu();
         break;
     case hMark:
-        // Alt-click on the mark: a test entry, to try the error log and its export
-        if (e.mods.isAltDown())
+        // Alt-click on the mark: a test entry, to try the error log and its export (Alt-Shift-click: a serious one)
+        if (e.mods.isAltDown() && e.mods.isShiftDown())
+            bn::logError(bn::LogKind::bug, "test", "a serious test entry (Alt-Shift-click on the dmajorsound mark)");
+        else if (e.mods.isAltDown())
             bn::logError(bn::LogKind::error, "test", "a test entry (Alt-click on the dmajorsound mark)");
         break;
     case hPower:

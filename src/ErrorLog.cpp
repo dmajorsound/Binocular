@@ -208,6 +208,20 @@ int logUnseen() {
     return n;
 }
 
+// a crash or an exception (written as "BUG" by logException and the audio / drawing guards)
+static bool severe(const std::string& line) {
+    return line.find("  CRASH  ") != std::string::npos || line.find("  BUG  ") != std::string::npos;
+}
+
+int logUnseenSevere() {
+    std::lock_guard<std::mutex> l(g_mu);
+    int n = 0;
+    for (const auto& e : g_entries)
+        if (e.ms > g_seenMs && severe(e.line))
+            n++;
+    return n;
+}
+
 void logMarkSeen() {
     std::lock_guard<std::mutex> l(g_mu);
     juce::int64 last = g_seenMs;
