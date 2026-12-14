@@ -21,7 +21,7 @@ public:
     explicit BinocularEditor(BinocularProcessor&);
     ~BinocularEditor() override;
 
-    void paint(juce::Graphics&) override;
+    void paint(juce::Graphics&) override;  // one frame (paintFrame); an exception there goes to the error log
     void resized() override;
 
     void mouseMove(const juce::MouseEvent& e) override { mousePos = e.position; }
@@ -96,6 +96,8 @@ private:
 
         // footer, help panel and drop-down lists
         hUpdate = 40,
+        hLog = 49,   // the error log note left of the mark
+        hMark = 60,  // the dmajorsound mark (Alt-click: a test entry in the error log)
         hManual = 42,
         hHelpPanel = 43,
         hHelpClose = 44,
@@ -112,6 +114,7 @@ private:
     };
 
     void timerCallback() override;          // about 60 times per second: hover, the update note, repaint
+    void paintFrame(juce::Graphics& g);     // the drawing itself
     int hitAt(juce::Point<float> p) const;  // the id under the pointer (the last registered wins)
 
     void addHit(int id, float x, float y, float w, float h) { hits.push_back({id, {x, y, w, h}, false}); }
@@ -152,6 +155,13 @@ private:
     // ---- the update note in the footer
     void updateClick();  // a click: download, install or open the release page
     void updateMenu();   // its menu: download only, choose the folder, show the release
+
+    // ---- the error log note in the footer
+    void logMenu();         // a click: export the log, send it to support, clear it
+    void logSendSupport();  // saves the log to the desktop, shows it, and opens a mail to support
+    void checkReadings();   // a reading that is not a number is a bug: noted in the error log (once per window)
+    std::string formatName() const;  // VST3, AU, CLAP ... for the log
+    bool readingBad = false, paintFailed = false;
 
     // ---- state
     BinocularProcessor& proc;

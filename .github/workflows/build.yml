@@ -39,8 +39,12 @@ jobs:
           git -C ../clap-juce-extensions submodule update --init --recursive --depth 1
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DBN_UPDATE_TEST=ON
-          cmake --build build --config Release --target Binocular_VST3 Binocular_AU Binocular_CLAP BinocularUpdateTest --parallel 4
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DBN_UPDATE_TEST=ON -DBN_LOG_TEST=ON
+          cmake --build build --config Release --target Binocular_VST3 Binocular_AU Binocular_CLAP BinocularUpdateTest BinocularLogTest --parallel 4
+      - name: Self-test - the error log
+        run: |
+          T=$(find build -type f -name BinocularLogTest -perm -u+x | head -1)
+          "$T"
       - name: Self-test - the update download
         run: |
           # the update note's own code downloads an already published installer (a fixed version, not this one)
@@ -169,8 +173,14 @@ jobs:
           git -C ../clap-juce-extensions submodule update --init --recursive --depth 1
       - name: Build
         run: |
-          cmake -S . -B build -A x64 -DBN_UPDATE_TEST=ON
-          cmake --build build --config Release --target Binocular_VST3 Binocular_CLAP BinocularUpdateTest --parallel 4
+          cmake -S . -B build -A x64 -DBN_UPDATE_TEST=ON -DBN_LOG_TEST=ON
+          cmake --build build --config Release --target Binocular_VST3 Binocular_CLAP BinocularUpdateTest BinocularLogTest --parallel 4
+      - name: Self-test - the error log
+        shell: pwsh
+        run: |
+          $T = (Get-ChildItem -Path build -Recurse -Filter BinocularLogTest.exe | Select-Object -First 1).FullName
+          & $T
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Self-test - the update download
         shell: pwsh
         run: |

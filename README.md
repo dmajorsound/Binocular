@@ -50,12 +50,20 @@ Dolby's, not the same: for delivery, check with Dolby's meter. Singing may be ta
   gone), state, audio buses (stereo or 5.1).
 - `src/PluginEditor.*`, `src/Look.h` – the window: drawn with JUCE in units of a 680 × 520 layout, scaled to any size.
 - `src/UpdateCheck.*` – the update note in the footer (GitHub releases, download and install).
+- `src/ErrorLog.*` – the error log: app errors, bugs (exceptions, readings that are not a number) and crashes (a
+  session that did not end normally) in `Binocular-errors.log` (Mac: `~/Library/Application Support/dmajorsound/Binocular`,
+  Windows: `%APPDATA%\dmajorsound\Binocular`). A red dot next to the dmajorsound mark in the footer blinks while there
+  are new entries; its menu exports the log as a file or saves it to the desktop and opens a mail to
+  support@dmajorsound.com (nothing is sent by itself; the home folder is written as `~`). Alt-click on the mark adds a
+  test entry.
 - `fonts/` – Mulish and Red Hat Mono (SIL Open Font License), embedded.
 - `third_party/wdl/` – the FFT.
 
 ## Tests
 
 - `tests/update_download.cpp` – the GitHub build downloads a published installer the way the update note does.
+- `tests/errorlog.cpp` – the error log: a crash of an earlier session is found, repeats are skipped, the export holds
+  no home path, the support mail is well formed (`-DBN_LOG_TEST=ON`, run by the GitHub build).
 - Code style: `.clang-format` in the repository root (run `clang-format -i src/*.h src/*.cpp tests/*.cpp`). Every
   file starts with a short description of what it does; every function says what it is for.
 - `tests/ebucheck.cpp` – EBU Tech 3341 cases 1–6 (integrated, momentary, short-term, 5.0), the maxima, EBU Tech 3342

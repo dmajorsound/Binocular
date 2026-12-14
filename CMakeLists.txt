@@ -35,7 +35,7 @@ juce_add_plugin(Binocular
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(Binocular PRIVATE
-  src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp
+  src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp src/ErrorLog.cpp
   third_party/wdl/fft.c)
 target_include_directories(Binocular PRIVATE src third_party/wdl)
 
@@ -72,8 +72,19 @@ endif()
 option(BN_UPDATE_TEST "Build the update download self-test" OFF)
 if(BN_UPDATE_TEST)
   juce_add_console_app(BinocularUpdateTest)
-  target_sources(BinocularUpdateTest PRIVATE tests/update_download.cpp src/UpdateCheck.cpp)
+  target_sources(BinocularUpdateTest PRIVATE tests/update_download.cpp src/UpdateCheck.cpp src/ErrorLog.cpp)
   target_compile_definitions(BinocularUpdateTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
   target_link_libraries(BinocularUpdateTest PRIVATE juce::juce_core juce::juce_data_structures juce::juce_events
+                        PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
+
+# self-test of the error log (crash notes, repeats, export without home paths, the support mail)
+option(BN_LOG_TEST "Build the error log self-test" OFF)
+if(BN_LOG_TEST)
+  juce_add_console_app(BinocularLogTest)
+  target_sources(BinocularLogTest PRIVATE tests/errorlog.cpp src/ErrorLog.cpp)
+  target_include_directories(BinocularLogTest PRIVATE src)
+  target_compile_definitions(BinocularLogTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+  target_link_libraries(BinocularLogTest PRIVATE juce::juce_core
                         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()

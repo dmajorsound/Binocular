@@ -6,6 +6,7 @@
 // =====================================================================================================================
 
 #include "UpdateCheck.h"
+#include "ErrorLog.h"
 
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
@@ -242,6 +243,7 @@ void setUpdateFolder(const std::string& folder, bool remember) {
 // ---------------------------------------------------------------------------------------------------------------------
 // the download failed: remember why, for the footer
 static void fail(int code, const std::string& why) {
+    logError(LogKind::error, "update", "the download of the new version failed: " + why);
     std::lock_guard<std::mutex> l(g_mu);
     g_dl = 3;
     g_dlErr = code;

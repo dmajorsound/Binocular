@@ -18,6 +18,7 @@
 #include "PluginEditor.h"
 #include "Mark.h"
 #include "UpdateCheck.h"
+#include "ErrorLog.h"
 #include "BinaryData.h"
 #include <cstring>
 #include <map>
@@ -203,7 +204,44 @@ void BinocularEditor::resized() {
 // the frame clock: about 60 frames per second
 void BinocularEditor::timerCallback() {
     bn::updatePoll();  // "download and install": opens the installer once it is there
+    bn::logPoll();     // the error log: what the audio thread reported, entries written by another DAW
+    checkReadings();
     repaint();
+}
+
+// A reading that is not a number (NaN or infinite) would be a bug in the measuring, or invalid samples from the DAW:
+// noted once per window in the error log.
+void BinocularEditor::checkReadings() {
+    if (readingBad)
+        return;
+
+    const struct {
+        const char* name;
+        double v;
+    } readings[] = {
+        {"momentary loudness", an.momentary},
+        {"short-term loudness", an.shortTerm},
+        {"integrated loudness", an.integrated},
+        {"loudness range", an.range},
+        {"true peak", an.truePeakMax},
+        {"correlation", an.total},
+        {"balance", an.balanceDb},
+        {"width", an.widthDb},
+    };
+
+    for (const auto& r : readings)
+        if (!std::isfinite(r.v)) {
+            readingBad = true;
+            bn::logError(bn::LogKind::bug, "meter",
+                         std::string("the ") + r.name +
+                             " reading is not a number (invalid samples from the DAW, or a Binocular bug)");
+            return;
+        }
+}
+
+// the plug-in format, for the log ("VST3", "AU", "CLAP" ...)
+std::string BinocularEditor::formatName() const {
+    return juce::AudioProcessor::getWrapperTypeDescription(proc.wrapperType);
 }
 
 // which registered area lies under a point (areas of the last frame)
@@ -220,6 +258,20 @@ int BinocularEditor::hitAt(juce::Point<float> p) const {
 // One frame: the layout for the current size, then every part of the window from back to front. Each part registers
 // its clickable areas as it draws; at the end they replace the last frame's areas.
 void BinocularEditor::paint(juce::Graphics& g) {
+    try {
+        paintFrame(g);
+    } catch (const std::exception& e) {
+        if (!paintFailed)
+            bn::logError(bn::LogKind::bug, "window", std::string("an unexpected exception while drawing: ") + e.what());
+        paintFailed = true;
+    } catch (...) {
+        if (!paintFailed)
+            bn::logError(bn::LogKind::bug, "window", "an unexpected exception while drawing");
+        paintFailed = true;
+    }
+}
+
+void BinocularEditor::paintFrame(juce::Graphics& g) {
     // ---- time since the last frame (meters fall back by time, not by frame count)
     const double now = juce::Time::getMillisecondCounterHiRes();
     frameDt = lastFrame > 0 ? juce::jlimit(1.0 / 120, 0.1, (now - lastFrame) / 1000.0) : 1.0 / 60;
@@ -1849,12 +1901,41 @@ void BinocularEditor::drawFooter(bn::Canvas& c) {
             }
     }
     const float mw = 24 * usc, mh = 16 * usc, mr = ux(656) + wp;  // clear of the window resize corner
+    addHit(hMark, mr - mw, fy - mh / 2, mw, mh);
     c.colour(th.muted);
     c.g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
     c.g.drawImage(mark, juce::Rectangle<float>(mr - mw, fy - mh / 2, mw, mh), juce::RectanglePlacement::stretchToFit,
                   true);
+
+    // the error log, right next to the mark (only when it has entries): a red dot that blinks while there are entries
+    // not yet looked at ("2 errors"), afterwards a quiet dot and "Log". A click opens its menu (export, send to
+    // support).
+    float logLeft = mr - mw;
+    if (const int count = bn::logCount(); count > 0) {
+        const int unseen = bn::logUnseen();
+        const String t = unseen > 0 ? String(unseen) + (unseen == 1 ? " error" : " errors") : String("Log");
+        const float tw = bn::Canvas::width(fonts.note, t);
+        const float r = 3.5f * usc, right = mr - mw - 10 * usc, dx = right - tw - 11 * usc;
+        addHit(hLog, dx - 4 * usc, fy - 9 * usc, tw + 19 * usc, 18 * usc);
+        const bool hot = hover == hLog;
+        if (unseen > 0) {
+            c.colour(0xF06E6E);
+            if (((int)std::floor(juce::Time::getMillisecondCounterHiRes() / 500.0)) % 2 == 0)
+                c.disc(dx + r, fy, r);  // blinks every 0.5 s
+            else
+                c.ring(dx + r, fy, r, c.hair * 1.5f);
+            c.colour(th.dark ? 0xFF7A6Eu : 0xC8423Bu);
+        } else {
+            c.colour(hot ? th.text : th.muted);
+            c.disc(dx + r, fy, r * 0.8f);
+            c.colour(hot ? th.text : th.dim);
+        }
+        c.textL(fonts.note, t, dx + 11 * usc, fy);
+        logLeft = dx - 4 * usc;
+    }
+
     const String site = "dmajorsound.com";
-    const float siteRight = mr - mw - 8 * usc;
+    const float siteRight = logLeft - 8 * usc;
     c.colour(th.dim);
     c.textR(fonts.note, site, siteRight, fy);
 
@@ -1960,6 +2041,11 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
                 "new.";
         else
             s = "Binocular " + v + " is out. Click to open the download page.";
+    } else if (hv == hLog) {
+        const int unseen = bn::logUnseen(), count = bn::logCount();
+        s = (unseen > 0 ? String(unseen) + " new " + (unseen == 1 ? "entry" : "entries") + " in the error log"
+                        : "Error log: " + String(count) + (count == 1 ? " entry" : " entries")) +
+            " (errors, crashes, bugs). Click to export it or send it to support@dmajorsound.com.";
     } else if (hv == hResetPlugin)
         s = "Reset plugin: every setting back to its default, holds, reference and loudness cleared.";
     else if (hv == hTabCorr)
@@ -2123,6 +2209,8 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
     if (e.mods.isRightButtonDown()) {
         if (id == hUpdate)
             updateMenu();
+        else if (id == hLog)
+            logMenu();
         return;
     }
 
@@ -2172,6 +2260,14 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         break;
     case hUpdate:
         updateClick();
+        break;
+    case hLog:
+        logMenu();
+        break;
+    case hMark:
+        // Alt-click on the mark: a test entry, to try the error log and its export
+        if (e.mods.isAltDown())
+            bn::logError(bn::LogKind::error, "test", "a test entry (Alt-click on the dmajorsound mark)");
         break;
     case hPower:
         proc.set(bn::pFreeze, proc.get(bn::pFreeze) >= 0.5 ? 0 : 1);
@@ -2439,4 +2535,69 @@ void BinocularEditor::updateMenu() {
                                        });
         }
     });
+}
+
+// ---- the error log
+
+// The error log's menu. Opening it counts as having seen the entries: the dot stops blinking.
+void BinocularEditor::logMenu() {
+    const int count = bn::logCount();
+    bn::logMarkSeen();
+    juce::PopupMenu m;
+    m.addSectionHeader("Error log: " + String(count) + (count == 1 ? " entry" : " entries"));
+    m.addItem(1, "Export log as a file" + String::fromUTF8(" \xe2\x80\xa6"));
+    m.addItem(2, "Send to support (" + String(bn::kSupportAddress) + ")" + String::fromUTF8(" \xe2\x80\xa6"));
+    m.addSeparator();
+    m.addItem(3, "Clear the log", count > 0);
+
+    juce::Component::SafePointer<BinocularEditor> safe(this);
+    m.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe](int cmd) {
+        if (safe == nullptr)
+            return;
+        if (cmd == 1) {
+            const juce::File start =
+                juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+                    .getChildFile("Binocular-errors-" + juce::Time::getCurrentTime().formatted("%Y-%m-%d") + ".txt");
+            safe->chooser = std::make_unique<juce::FileChooser>("Binocular: export the error log", start, "*.txt");
+            const std::string format = safe->formatName();
+            const std::string host = juce::PluginHostType().getHostDescription();
+            safe->chooser->launchAsync(
+                juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                [format, host](const juce::FileChooser& fc) {
+                    const juce::File f = fc.getResult();
+                    if (f == juce::File())
+                        return;
+                    if (!bn::logExport(f.getFullPathName().toStdString(), format, host))
+                        juce::NativeMessageBox::showForOptionsAsync(
+                            juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon, "Binocular",
+                                                                   "The error log could not be saved to " +
+                                                                       f.getFullPathName() + "."),
+                            [](int) {});
+                });
+        } else if (cmd == 2)
+            safe->logSendSupport();
+        else if (cmd == 3)
+            bn::logClear();
+    });
+}
+
+// "Send to support": the log is saved to the desktop and shown in the Finder / Explorer, then the mail program opens
+// a mail to support@dmajorsound.com that asks to attach it. Nothing is sent until the user sends that mail.
+void BinocularEditor::logSendSupport() {
+    juce::File dir = juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
+    if (!dir.isDirectory())
+        dir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    const juce::File f =
+        dir.getNonexistentChildFile("Binocular-errors-" + juce::Time::getCurrentTime().formatted("%Y-%m-%d"), ".txt");
+    const std::string format = formatName(), host = juce::PluginHostType().getHostDescription();
+    if (!bn::logExport(f.getFullPathName().toStdString(), format, host)) {
+        juce::NativeMessageBox::showForOptionsAsync(
+            juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon, "Binocular",
+                                                   "The error log could not be saved to " + f.getFullPathName() + "."),
+            [](int) {});
+        return;
+    }
+    bn::revealInFileBrowser(f.getFullPathName().toStdString());
+    const String link(bn::logMailLink(f.getFileName().toStdString(), format, host));
+    juce::Process::openDocument(link, {});
 }
