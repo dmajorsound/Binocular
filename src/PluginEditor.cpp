@@ -1886,8 +1886,34 @@ void BinocularEditor::drawFooter(bn::Canvas& c) {
     c.colour(th.line);
     c.hline(ux(16), uy(496 + ex), (648 + wx) * usc);
     const float fy = uy(508 + ex);
+    // the error log, at the left before the version (only when it has entries): a red dot that blinks while there
+    // are entries not yet looked at ("2 errors"), afterwards a quiet dot and "Log". A click opens its menu (export,
+    // send to support).
+    float versionX = ux(16);
+    if (const int count = bn::logCount(); count > 0) {
+        const int unseen = bn::logUnseen();
+        const String t = unseen > 0 ? String(unseen) + (unseen == 1 ? " error" : " errors") : String("Log");
+        const float tw = bn::Canvas::width(fonts.note, t);
+        const float r = 3.5f * usc, dx = ux(16);
+        addHit(hLog, dx - 4 * usc, fy - 9 * usc, tw + 19 * usc, 18 * usc);
+        const bool hot = hover == hLog;
+        if (unseen > 0) {
+            c.colour(0xF06E6E);
+            if (((int)std::floor(juce::Time::getMillisecondCounterHiRes() / 500.0)) % 2 == 0)
+                c.disc(dx + r, fy, r);  // blinks every 0.5 s
+            else
+                c.ring(dx + r, fy, r, c.hair * 1.5f);
+            c.colour(th.dark ? 0xFF7A6Eu : 0xC8423Bu);
+        } else {
+            c.colour(hot ? th.text : th.muted);
+            c.disc(dx + r, fy, r * 0.8f);
+            c.colour(hot ? th.text : th.dim);
+        }
+        c.textL(fonts.note, t, dx + 11 * usc, fy);
+        versionX = dx + 11 * usc + tw + 14 * usc;
+    }
     c.colour(th.dim);
-    c.textL(fonts.note, kVersionText, ux(16), fy);
+    c.textL(fonts.note, kVersionText, versionX, fy);
     // right: the dmajorsound mark in the corner, dmajorsound.com to its left
     static juce::Image mark;
     if (!mark.isValid()) {
@@ -1907,35 +1933,8 @@ void BinocularEditor::drawFooter(bn::Canvas& c) {
     c.g.drawImage(mark, juce::Rectangle<float>(mr - mw, fy - mh / 2, mw, mh), juce::RectanglePlacement::stretchToFit,
                   true);
 
-    // the error log, right next to the mark (only when it has entries): a red dot that blinks while there are entries
-    // not yet looked at ("2 errors"), afterwards a quiet dot and "Log". A click opens its menu (export, send to
-    // support).
-    float logLeft = mr - mw;
-    if (const int count = bn::logCount(); count > 0) {
-        const int unseen = bn::logUnseen();
-        const String t = unseen > 0 ? String(unseen) + (unseen == 1 ? " error" : " errors") : String("Log");
-        const float tw = bn::Canvas::width(fonts.note, t);
-        const float r = 3.5f * usc, right = mr - mw - 10 * usc, dx = right - tw - 11 * usc;
-        addHit(hLog, dx - 4 * usc, fy - 9 * usc, tw + 19 * usc, 18 * usc);
-        const bool hot = hover == hLog;
-        if (unseen > 0) {
-            c.colour(0xF06E6E);
-            if (((int)std::floor(juce::Time::getMillisecondCounterHiRes() / 500.0)) % 2 == 0)
-                c.disc(dx + r, fy, r);  // blinks every 0.5 s
-            else
-                c.ring(dx + r, fy, r, c.hair * 1.5f);
-            c.colour(th.dark ? 0xFF7A6Eu : 0xC8423Bu);
-        } else {
-            c.colour(hot ? th.text : th.muted);
-            c.disc(dx + r, fy, r * 0.8f);
-            c.colour(hot ? th.text : th.dim);
-        }
-        c.textL(fonts.note, t, dx + 11 * usc, fy);
-        logLeft = dx - 4 * usc;
-    }
-
     const String site = "dmajorsound.com";
-    const float siteRight = logLeft - 8 * usc;
+    const float siteRight = mr - mw - 8 * usc;
     c.colour(th.dim);
     c.textR(fonts.note, site, siteRight, fy);
 

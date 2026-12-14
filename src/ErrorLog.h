@@ -9,7 +9,7 @@
 //    - Crashes: while Binocular is loaded, a small "running" note lies next to the log; a normal unload removes it.
 //      A note left behind by a process that no longer runs means that session ended abruptly (the DAW crashed or was
 //      force-quit); the next Binocular finds it and writes a crash entry.
-//    - The footer shows a blinking dot next to the dmajorsound mark while there are entries not yet seen; its menu
+//    - The footer shows a blinking dot left of the version while there are entries not yet seen; its menu
 //      exports the log as a file or prepares a mail to support@dmajorsound.com.
 //    - Nothing is ever sent by itself. The log holds no names, no computer name and no paths with the user's name
 //      (the home folder is written as ~).

@@ -52,7 +52,7 @@ Dolby's, not the same: for delivery, check with Dolby's meter. Singing may be ta
 - `src/UpdateCheck.*` – the update note in the footer (GitHub releases, download and install).
 - `src/ErrorLog.*` – the error log: app errors, bugs (exceptions, readings that are not a number) and crashes (a
   session that did not end normally) in `Binocular-errors.log` (Mac: `~/Library/Application Support/dmajorsound/Binocular`,
-  Windows: `%APPDATA%\dmajorsound\Binocular`). A red dot next to the dmajorsound mark in the footer blinks while there
+  Windows: `%APPDATA%\dmajorsound\Binocular`). A red dot at the left of the footer, before the version, blinks while there
   are new entries; its menu exports the log as a file or saves it to the desktop and opens a mail to
   support@dmajorsound.com (nothing is sent by itself; the home folder is written as `~`). Alt-click on the mark adds a
   test entry.

@@ -96,7 +96,7 @@ private:
 
         // footer, help panel and drop-down lists
         hUpdate = 40,
-        hLog = 49,   // the error log note left of the mark
+        hLog = 49,   // the error log note, left of the version
         hMark = 60,  // the dmajorsound mark (Alt-click: a test entry in the error log)
         hManual = 42,
         hHelpPanel = 43,
