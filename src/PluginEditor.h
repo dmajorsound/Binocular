@@ -110,11 +110,12 @@ private:
         hListItem0 = 120,
 
         // loudness page, 2026-12-16 (Bernd's wish: spec check, whole-mix history, report)
-        hShowSpec = 88,
-        hSpecPanel = 89,
-        hSpecRow0 = 90,  // 90 .. 95: the rows of the spec check
-        hReport = 96,
-        hMarker0 = 140  // 140 ...: the outlier markers of the whole-mix graph
+        // (90 .. 110 are taken by the window rework done at the same time)
+        hShowSpec = 112,
+        hSpecPanel = 113,
+        hReport = 114,
+        hSpecRow0 = 115,  // 115 .. 119: the rows of the spec check
+        hMarker0 = 160    // 160 ...: the outlier markers of the whole-mix graph
     };
 
     static constexpr int kListItems = 20;  // room for 20 entries per list
