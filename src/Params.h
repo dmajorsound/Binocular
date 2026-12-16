@@ -45,10 +45,19 @@ enum Param {
     pMeterOrder,  // 5.1 channel meters: ITU or film order
     pLoudZoom,    // loudness scale zoom
     pShowGraph,   // loudness page: show the history graph
-    pShowMeters   // loudness page: show the meters
+    pShowMeters,  // loudness page: show the meters
+    pShowSpec,    // loudness page: show the spec check (target against measured), 2026-12-16
+    pWholeMix     // loudness history: the chosen span or the whole mix, 2026-12-16
 };
 
 // a table: one parameter per row, the columns lined up (clang-format leaves it alone)
+//
+// 2026-12-16 (Bernd's wish for target profiles with a pass/fail light and a history over the whole mix):
+//   - Loudness target: "EBU R128 s1 (ads)" added at the end, the range grows from 0..9 to 0..10. Saved projects keep
+//     their target (the state stores the value itself, not the 0..1 position); as in 1.3, when targets were added.
+//   - Loudness spec check (s25) and History view (s26) added at the end. "Whole mix" as an eighth history span was
+//     rejected: the span also sets how the analyzer builds its 360 steps, and changing the span range would move
+//     automation saved with earlier versions.
 // clang-format off
 inline constexpr ParamInfo kParams[] = {
     //  number         name                       lo    hi    step  def   choices
@@ -60,7 +69,7 @@ inline constexpr ParamInfo kParams[] = {
     { pTheme,        "Theme",                   0,    1,    1,    0,    "Dark|Light" },
     { pView,         "View",                    0,    3,    1,    0,    "Correlation|Mono loss|Goniometer|Loudness" },
     { pRange,        "Range",                   0,    2,    1,    1,    "24 dB|48 dB|96 dB" },
-    { pTarget,       "Loudness target",         0,    9,    1,    0,    "EBU R128|Netflix|Spotify|YouTube|Apple Music|Tidal|Amazon Prime Video|ATSC A/85|ARIB TR-B32|OP-59" },
+    { pTarget,       "Loudness target",         0,    10,   1,    0,    "EBU R128|Netflix|Spotify|YouTube|Apple Music|Tidal|Amazon Prime Video|ATSC A/85|ARIB TR-B32|OP-59|EBU R128 s1 (ads)" },
     { pMeasure,      "Measure",                 0,    2,    1,    1,    "Always|Playback|Timecode" },
     { pSpan,         "History span",            0,    6,    1,    1,    "1 min|5 min|15 min|30 min|1 h|2 h|5 h" },
     { pPair,         "5.1 compare",             0,    2,    1,    2,    "Front|Surround|Downmix" },  // no longer used, kept so saved projects load
@@ -75,6 +84,8 @@ inline constexpr ParamInfo kParams[] = {
     { pLoudZoom,     "Loudness zoom",           0,    4,    1,    3,    "12 LU|18 LU|24 LU|32 LU|48 LU" },
     { pShowGraph,    "Loudness graph",          0,    1,    1,    1,    "Hidden|Shown" },
     { pShowMeters,   "Loudness meters",         0,    1,    1,    1,    "Hidden|Shown" },
+    { pShowSpec,     "Loudness spec check",     0,    1,    1,    1,    "Hidden|Shown" },
+    { pWholeMix,     "History view",            0,    1,    1,    0,    "Span|Whole mix" },
 };
 // clang-format on
 

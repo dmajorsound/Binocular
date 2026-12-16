@@ -112,36 +112,11 @@ static String oneDecimal(double v) {
 //  Loudness targets (delivery specs)
 // ---------------------------------------------------------------------------------------------------------------------
 
-// One delivery spec. The parameter value is the index into kTargets; new targets were added at the end, so a project
-// saved with an earlier version keeps its target.
-struct Target {
-    const char* name;
-    double lufs, tol;  // target loudness and the tolerance around it (LU)
-    int peak;          // true peak limit, dBTP
-    bool dialog;       // judged on the dialog-gated value (once enough dialog is found)
-    bool streaming;    // a music service that turns loud masters down, rather than rejecting them
-    bool film;         // a film / series spec: a wider loudness range is normal
-    const char* note;  // the values in one line, for the status line ("\xc2\xb1" is "±", "\xc2\xb7" is "·")
-};
-
-// a table: one target per row (clang-format leaves it alone)
-// clang-format off
-static const Target kTargets[10] = {
-    { "EBU R128",           -23, 0.5, -1, false, false, false, "-23 LUFS \xc2\xb1" "0.5 LU  \xc2\xb7  true peak -1 dBTP" },
-    { "Netflix",            -27, 2,   -2, true,  false, true,  "-27 LKFS dialog-gated \xc2\xb1" "2 LU  \xc2\xb7  true peak -2 dBTP" },
-    { "Spotify",            -14, 1,   -1, false, true,  false, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "YouTube",            -14, 1,   -1, false, true,  false, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "Apple Music",        -16, 1,   -1, false, true,  false, "Plays at -16 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "Tidal",              -14, 1,   -1, false, true,  false, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "Amazon Prime Video", -24, 2,   -2, true,  false, true,  "-24 LKFS dialog-gated \xc2\xb1" "2 LU (ATSC A/85)  \xc2\xb7  true peak -2 dBTP" },
-    { "ATSC A/85",          -24, 2,   -2, true,  false, false, "-24 LKFS \xc2\xb1" "2 LU, dialog for long-form  \xc2\xb7  true peak -2 dBTP" },
-    { "ARIB TR-B32",        -24, 1,   -1, false, false, false, "Japan: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -1 dBTP" },
-    { "OP-59",              -24, 1,   -2, false, false, false, "Australia: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -2 dBTP" },
-};
-
-// the order in the Target list: broadcast, film and series, music streaming
-static const int kTargetOrder[10] = { 0, 7, 8, 9, 1, 6, 2, 3, 4, 5 };
-// clang-format on
+// The targets are in Targets.h (2026-12-16: moved there, unchanged, so the spec check and the loudness report judge
+// with the same table as this window).
+using bn::kTargetOrder;
+using bn::kTargets;
+using bn::Target;
 // the names in the drop-down lists
 static const char* kFpsNames[6] = {"23.976", "24", "25", "29.97 DF", "29.97", "30"};
 static const char* kDownmixNames[3] = {"ITU-R BS.775", "Modern", "Manual"};
@@ -995,7 +970,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     const int p = (int)std::floor(proc.get(bn::pTarget) + 0.5);
     const int span = (int)std::floor(proc.get(bn::pSpan) + 0.5);
     const int measure = (int)std::floor(proc.get(bn::pMeasure) + 0.5);
-    const Target& tg = kTargets[juce::jlimit(0, 9, p)];
+    const Target& tg = bn::targetAt(p);
     const double target = tg.lufs, tol = tg.tol;
     const int peakLimit = tg.peak;
     static const double zoomLu[5] = {12, 18, 24, 32, 48}, zoomGrid[5] = {2, 3, 5, 10, 10};
@@ -1004,16 +979,19 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     const double lo = target - R * 26 / 32, hi = target + R * 6 / 32;  // the target at 80 % of the height
     const bool live = an.measuring && proc.get(bn::pFreeze) < 0.5;
     const bool showGraph = proc.get(bn::pShowGraph) >= 0.5, showMeters = proc.get(bn::pShowMeters) >= 0.5;
+    const bool showSpec = proc.get(bn::pShowSpec) >= 0.5, wholeMix = proc.get(bn::pWholeMix) >= 0.5;
     const float wp = wx * usc;
     const float left = ux(26), right = ux(654) + wp;
 
     // ---- top bar
     const float tby = uy(62), tbh = 18 * usc;
     float tx = left;
-    spanBox = {tx, tby, 54 * usc, tbh};
+    // the span box is 16 units wider than before 2026-12-16, so "Whole mix" fits next to its arrow
+    spanBox = {tx, tby, 70 * usc, tbh};
     addHit(hSpan, tx, tby, spanBox.getWidth(), tbh);
-    dropdown(c, tx, tby, spanBox.getWidth(), tbh, hover == hSpan || listOpen == 1, kSpanNames[span], fonts.note);
-    tx += 60 * usc;
+    dropdown(c, tx, tby, spanBox.getWidth(), tbh, hover == hSpan || listOpen == 1,
+             wholeMix ? String("Whole mix") : String(kSpanNames[span]), fonts.note);
+    tx += 76 * usc;
     targetBox = {tx, tby, 128 * usc, tbh};
     addHit(hTarget, tx, tby, targetBox.getWidth(), tbh);
     dropdown(c, tx, tby, targetBox.getWidth(), tbh, hover == hTarget || listOpen == 3, tg.name, fonts.note);
@@ -1025,6 +1003,10 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     tx += 76 * usc;
     addHit(hLoudReset, tx, tby, 46 * usc, tbh);
     button(c, tx, tby, 46 * usc, tbh, false, hover == hLoudReset, "Reset");
+    // the loudness report (2026-12-16): next to Reset, because both act on the measurement as a whole
+    tx += 52 * usc;
+    addHit(hReport, tx, tby, 52 * usc, tbh);
+    button(c, tx, tby, 52 * usc, tbh, false, hover == hReport, "Report");
     // right: what to show, and in 5.1 the meter order
     const int nch = an.channels;
     const bool filmOrder = nch == 6 && proc.get(bn::pMeterOrder) >= 0.5;
@@ -1035,6 +1017,10 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     rx -= 54 * usc;
     addHit(hShowGraph, rx, tby, 50 * usc, tbh);
     button(c, rx, tby, 50 * usc, tbh, showGraph, hover == hShowGraph, "Graph");
+    // the spec check (2026-12-16): a switch like Graph and Meters, so each part of the page can be hidden alike
+    rx -= 54 * usc;
+    addHit(hShowSpec, rx, tby, 50 * usc, tbh);
+    button(c, rx, tby, 50 * usc, tbh, showSpec, hover == hShowSpec, "Spec");
     if (nch == 6 && showMeters) {
         rx -= 58 * usc;
         orderBox = {rx, tby, 54 * usc, tbh};
@@ -1225,6 +1211,12 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     // ---- the content area: graph and meters
     const float cy0 = uy(168), cy1 = uy(428 + ex);  // the bar area; time labels and the info line below
     const float gh = cy1 - cy0;
+    // the spec check takes a column on the left (2026-12-16); graph and meters share what is left. A spec overlay on
+    // the graph was rejected: it would hide the newest loudness, which is what one watches while mixing.
+    const float specW = 196 * usc;
+    if (showSpec)
+        drawSpec(c, left, cy0 - 8 * usc, specW, cy1 + 10 * usc - (cy0 - 8 * usc), tg);
+    const float cl = showSpec ? left + specW + 22 * usc : left;  // where graph and meters begin
     // the meters: LUFS (M, S) on the graph's scale, then the peaks (true peak, dBFS) on their own
     const float unit = showGraph ? 1.0f : 1.0f;
     float mScale = 1.0f;
@@ -1234,12 +1226,12 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     if (showMeters && showGraph)
         mx0 = right - blockW * usc;
     else if (showMeters) {  // no graph: the meters get the whole width, with a LUFS scale of their own
-        mScale = juce::jmin(2.2f, (right - left - 40 * usc) / (blockW * usc));
-        mx0 = left + 40 * usc + ((right - left - 40 * usc) - blockW * usc * mScale) / 2;
+        mScale = juce::jmin(2.2f, (right - cl - 40 * usc) / (blockW * usc));
+        mx0 = cl + 40 * usc + ((right - cl - 40 * usc) - blockW * usc * mScale) / 2;
     } else
         mx0 = right;
     juce::ignoreUnused(unit);
-    const float gx0 = left + 34 * usc, gx1 = showMeters && showGraph ? mx0 - 18 * usc : right, gw = gx1 - gx0;
+    const float gx0 = cl + 34 * usc, gx1 = showMeters && showGraph ? mx0 - 18 * usc : right, gw = gx1 - gx0;
     auto map = [&](double L) {
         return cy1 - gh * (float)juce::jlimit(0.0, 1.0, (L - lo) / (hi - lo));
     };
@@ -1273,6 +1265,13 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         c.rect(gx0, map(target) - 0.7f * usc, gw, juce::jmax(c.hair, 1.4f * usc));
         c.colour(th.line);
         c.hline(gx0, gy1, gw);
+        if (wholeMix)
+            drawWholeMix(c, gx0, gy0, gw, gh, lo, hi, tg);  // the whole mix with its outliers (2026-12-16)
+    }
+    // the span view: the history of the chosen span (a block of its own since 2026-12-16, so the whole-mix view could
+    // be added without moving this code)
+    if (showGraph && !wholeMix) {
+        const float gy0 = cy0, gy1 = cy1;
         // the history: 360 steps, the oldest on the left. Filled softly, with a clean line on top in the color of each
         // moment (mint on target, amber and red louder, blue quieter). The line runs straight from step to step.
         const int newest = an.newestStep;
@@ -1426,8 +1425,10 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     }
     if (!showGraph && !showMeters) {
         c.colour(th.dim);
-        c.textC(fonts.note, "Graph and meters are hidden. Switch them on in the bar above.", (left + right) / 2,
-                (cy0 + cy1) / 2);
+        c.textC(fonts.note,
+                showSpec ? "Graph and meters are hidden."
+                         : "Graph and meters are hidden. Switch them on in the bar above.",
+                (cl + right) / 2, (cy0 + cy1) / 2);
     }
 
     // ---- one line for the rest: live values and maxima on the left, timecode and measured time on the right
@@ -1722,8 +1723,11 @@ void BinocularEditor::drawList(bn::Canvas& c) {
     };
     if (listOpen == 1) {
         // history span
+        // the spans, then the whole mix (2026-12-16): the span entries show as chosen only while the span view is on
+        const bool whole = choice(bn::pWholeMix) == 1;
         for (int k = 0; k < 7; k++)
-            items.push_back({kSpanNames[k], false, k == choice(bn::pSpan)});
+            items.push_back({kSpanNames[k], false, !whole && k == choice(bn::pSpan)});
+        items.push_back({"Whole mix", false, whole});
         owner = spanBox;
         lw = 72 * usc;
     } else if (listOpen == 2) {
@@ -1734,9 +1738,10 @@ void BinocularEditor::drawList(bn::Canvas& c) {
     } else if (listOpen == 3) {
         // loudness targets, grouped
         const char* groups[3] = {"Broadcast", "Film and series", "Music streaming"};
-        for (int k = 0; k < 10; k++) {
-            if (k == 0 || k == 4 || k == 6)
-                items.push_back({groups[k == 0 ? 0 : k == 4 ? 1 : 2], true, false});
+        for (int k = 0; k < bn::kNumTargets; k++) {
+            for (int g = 0; g < 3; g++)
+                if (k == bn::kTargetGroupStart[g])
+                    items.push_back({groups[g], true, false});
             items.push_back({kTargets[kTargetOrder[k]].name, false, kTargetOrder[k] == choice(bn::pTarget)});
         }
         owner = targetBox;
@@ -1807,12 +1812,15 @@ void BinocularEditor::drawList(bn::Canvas& c) {
 
 // an entry of the open list was clicked: k counts the entries (not the titles) from the top
 void BinocularEditor::listPick(int k) {
-    if (listOpen == 1)
-        proc.set(bn::pSpan, k);
-    else if (listOpen == 2)
+    if (listOpen == 1) {
+        // the eighth entry is the whole mix; a span goes back to the span view
+        if (k < 7)
+            proc.set(bn::pSpan, k);
+        proc.set(bn::pWholeMix, k >= 7 ? 1 : 0);
+    } else if (listOpen == 2)
         proc.set(bn::pMeasure, k);
     else if (listOpen == 3)
-        proc.set(bn::pTarget, kTargetOrder[juce::jlimit(0, 9, k)]);
+        proc.set(bn::pTarget, kTargetOrder[juce::jlimit(0, bn::kNumTargets - 1, k)]);
     else if (listOpen == 4) {
         if (k < 6)
             proc.set(bn::pFps, k);
@@ -2001,7 +2009,10 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     const int hv = hover;
 
     // ---- one sentence for whatever the pointer is over (controls, header, pages, lists, readings)
-    if (hv == hBands)
+    // (the spec check, the whole-mix graph and the report button explain themselves in PluginEditorLoudness.cpp)
+    if (const String ls = loudnessStatus(hv); ls.isNotEmpty())
+        s = ls;
+    else if (hv == hBands)
         s = selectivity
                 ? "Selectivity (Alt-drag): higher makes each band narrower and sharper, lower blends neighbors."
                 : "Bands: how many frequency bands the meter splits the signal into. Alt-drag sets the selectivity.";
@@ -2093,10 +2104,10 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
         s = "Offset: the time shift between the two sides, found across the spectrum. Info only, the audio is not "
             "moved.";
     else if (hv == hTarget) {
-        const Target& tg = kTargets[juce::jlimit(0, 9, (int)std::floor(proc.get(bn::pTarget) + 0.5))];
+        const Target& tg = bn::targetAt(proc.get(bn::pTarget));
         s = String(tg.name) + ": " + String::fromUTF8(tg.note) +
             (tg.dialog ? ". Dialog found by Binocular; for delivery, check with Dolby's meter." : ".");
-    } else if (listOpen == 3 && hv >= hListItem0 && hv <= hListItem0 + 9)
+    } else if (listOpen == 3 && hv >= hListItem0 && hv < hListItem0 + bn::kNumTargets)
         s = String::fromUTF8(kTargets[kTargetOrder[hv - hListItem0]].note);
     else if (hv == hMaxMomentary)
         s = "Momentary max: the loudest 400 ms since the last reset.";
@@ -2123,8 +2134,8 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hLoudReset)
         s = "Reset: starts a new loudness measurement. Momentary, short-term, integrated, range, true peak and "
             "history.";
-    else if (hv == hSpan || (listOpen == 1 && hv >= hListItem0 && hv <= hListItem0 + 6))
-        s = "History: how much time the graph shows, from 1 minute up to 5 hours (a whole feature film).";
+    else if (hv == hSpan || (listOpen == 1 && hv >= hListItem0 && hv <= hListItem0 + 7))
+        s = "History: how much time the graph shows, from 1 minute up to 5 hours, or the whole mix with its outliers.";
     else if (hv == hHistory)
         s = "History: loudness over time, now on the right. Mouse wheel zooms the scale, Shift-wheel the time span.";
     else if (hv == hReading0)
@@ -2205,7 +2216,7 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
     const int id = hitAt(e.position);
     if (listOpen) {
         // an open list: a click picks an item or closes it, nothing below reacts
-        if (id >= hListItem0 && id <= hListItem0 + 9)
+        if (id >= hListItem0 && id < hListItem0 + kListItems)
             listPick(id - hListItem0);
         const int owner = id == hSpan         ? 1
                           : id == hMeasure    ? 2
@@ -2348,6 +2359,13 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         break;
     case hTarget:
         listOpen = 3;
+        break;
+    // ---- loudness page, 2026-12-16: the spec check switch and the report menu
+    case hShowSpec:
+        proc.set(bn::pShowSpec, proc.get(bn::pShowSpec) >= 0.5 ? 0 : 1);
+        break;
+    case hReport:
+        reportMenu();
         break;
     case hTimecode:
         listOpen = 4;

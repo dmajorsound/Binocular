@@ -132,6 +132,24 @@ public:
     // how many 100 ms slots one history span covers (span: 0..6 = 1, 5, 15, 30 min, 1, 2, 5 h)
     static int spanSlots(int span);
 
+    // ---- the whole measurement, slot by slot (for the whole-mix graph, its outlier markers and the loudness report)
+    // Why (2026-12-16, Bernd's wish for a loudness history over the whole mix and a report): the history graph above
+    // only keeps 360 steps of the chosen span, and only the momentary energy. The timeline of 100 ms slots already
+    // held momentary and short-term for up to 5 hours; it now also keeps each slot's true peak, and the first and
+    // last measured slot, so the window and the report can read the whole mix. A second, separate recording for the
+    // report was rejected: it would double the memory and could disagree with the numbers on screen.
+    // Read from the window without a lock, like the other readings (a slot may be one block old).
+    struct SlotReading {
+        bool used = false;     // measured
+        double momentary = 0;  // energy of the 400 ms block ending in this slot (0: not a full block yet)
+        double shortTerm = 0;  // energy of the 3 s window ending in this slot (0: not a full window yet)
+        double truePeak = 0;   // the highest true peak in this slot, linear
+        bool dialog = false;   // the detector heard dialog
+    };
+
+    SlotReading slotAt(long long slot) const;  // one slot of the timeline (slot: as Settings::measure counts them)
+    long long firstSlot = 0, lastSlot = -1;    // the measured slots; lastSlot < firstSlot: nothing measured yet
+
 private:
     // ---- correlation: setup and the FFT work
     void setup(const Settings& s);  // a new band layout (band count, selectivity, sample rate or input changed)
@@ -147,15 +165,15 @@ private:
     void totalValues(int hold, double dt, bool clear);  // the full-signal readings (audio side, cheap)
 
     // ---- loudness
-    void loudnessFilters();                                                   // K-weighting and true peak filters
-    void loudnessReset();                                                     // a new, empty measurement
-    void histogram(double e, double* counts, double* energies, double sign);  // add (+1) or remove (-1) a block
-    void store(long long slot, double em, double es, bool isDialog);          // one finished 100 ms slot
-    void addToHistory(double e, int span);                                    // one slot into the history graph
-    void rebuildHistory(int span);                                            // the graph again, for a new span
-    void finishSlot(int span);                                                // close the running slot
-    void loudnessValues();                                                    // integrated, range, dialog
-    bool detectSpeech();                                                      // is the last slot dialog?
+    void loudnessFilters();                                                      // K-weighting and true peak filters
+    void loudnessReset();                                                        // a new, empty measurement
+    void histogram(double e, double* counts, double* energies, double sign);     // add (+1) or remove (-1) a block
+    void store(long long slot, double em, double es, bool isDialog, double tp);  // one finished 100 ms slot
+    void addToHistory(double e, int span);                                       // one slot into the history graph
+    void rebuildHistory(int span);                                               // the graph again, for a new span
+    void finishSlot(int span);                                                   // close the running slot
+    void loudnessValues();                                                       // integrated, range, dialog
+    bool detectSpeech();                                                         // is the last slot dialog?
 
     // correlation engine
     int fftLong = 16384, hopLong = 1024, fftShort = 4096, hopShort = 512;
@@ -197,6 +215,8 @@ private:
     int tpWrite = 0;
     std::vector<double> slotMom, slotShort;  // per slot of the timeline
     std::vector<char> slotUsed, slotDialog;
+    std::vector<float> slotPeak;  // true peak per slot, linear (2026-12-16: for the outlier markers and the report)
+    double slotPeakAcc = 0;       // the true peak of the slot being filled
     std::array<double, kHistBins> dlgCount{}, dlgEnergy{};
     int dialogSlots = 0;
 

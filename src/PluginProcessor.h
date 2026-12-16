@@ -68,6 +68,19 @@ public:
 
     juce::AudioParameterFloat* param(int number) const { return params[number]; }
 
+    // The DAW track's name, for the loudness report ("per mix" = per track). 2026-12-16, Bernd's wish for a report:
+    // hosts that tell it (most VST3 and AU hosts do) name the report after the track; the others get "Binocular".
+    // Asking the user for a name every time was rejected: a report should be one click.
+    void updateTrackProperties(const TrackProperties& p) override {
+        const juce::ScopedLock sl(trackLock);
+        trackName = p.name.value_or(juce::String());
+    }
+
+    juce::String getTrackName() const {
+        const juce::ScopedLock sl(trackLock);
+        return trackName;
+    }
+
     bn::Analyzer analyzer;              // all the measuring (see Analyzer.h)
     std::atomic<bool> surround{false};  // the track is 5.1 (the host's channel layout decides)
 
@@ -80,7 +93,9 @@ private:
 
     static constexpr int kMaxParam = 32;
     juce::AudioParameterFloat* params[kMaxParam]{};
-    std::vector<double> silence;  // zeros for a channel the host does not send
+    std::vector<double> silence;      // zeros for a channel the host does not send
+    juce::CriticalSection trackLock;  // the host may set the track name on any thread
+    juce::String trackName;
 
     // the FFT work of the meter (bands, offset, polarity) off the audio thread; it rests while no window is open
     struct Worker : juce::Thread {

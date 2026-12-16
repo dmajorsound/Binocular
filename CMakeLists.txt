@@ -36,6 +36,7 @@ juce_add_plugin(Binocular
 
 target_sources(Binocular PRIVATE
   src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp src/ErrorLog.cpp
+  src/PluginEditorLoudness.cpp src/SpecCheck.cpp src/Report.cpp
   third_party/wdl/fft.c)
 target_include_directories(Binocular PRIVATE src third_party/wdl)
 
