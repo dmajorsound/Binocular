@@ -36,8 +36,32 @@ struct Theme {
     // warn (amber) louder than the target
     juce::uint32 mint, blue, coral, red, warn;
 
-    // fills every color for dark or light mode, optionally with the colorblind-safe signal colors
-    void set(bool isDark, bool colorblindSafe = false) {
+    // the look (parameter "Look"): 0 standard, 1 high contrast, 2 dark room
+    int look = 0;
+
+    // How strongly the fixed footer reds (update note, serious error log entries) are drawn: 1, except in the dark
+    // room. 2026-12-16 (Bernd's wish "a dark room mode that never glares"): the shared footer keeps its color
+    // #F06E6E in every dmajorsound tool, so in the dark room only its strength is lowered, not the color itself.
+    float glow = 1.0f;
+
+    // Fills every color for dark or light mode, optionally with the colorblind-safe signal colors, in one of three
+    // looks.
+    //
+    // Why three looks (2026-12-16, Bernd's wish: "a high-contrast color scheme and a dark room mode that never
+    // glares"):
+    //   - Standard: the calm look as before.
+    //   - High contrast: for bright rooms, projectors and tired eyes: pure black or white grounds, text at full
+    //     strength, clearer lines and stronger signal colors. Light stays pure white (Bernd's rule: no gray surfaces).
+    //   - Dark room: for the dubbing stage with the lights down: always dark, nothing brighter than a soft gray, the
+    //     signal colors muted, so the screen never pulls the eye away from the picture. The meaning of the colors stays
+    //     (mint good, red too loud), only their brightness drops.
+    //   Rejected: a brightness slider (one more control to explain; three fixed looks are easier to pick in a session),
+    //   and more entries in the Theme parameter (its range is fixed, old projects would load the wrong value).
+    void set(bool isDark, bool colorblindSafe = false, int lookIndex = 0) {
+        look = lookIndex;
+        glow = 1.0f;
+        if (look == 2)
+            isDark = true;  // the dark room is always dark
         dark = isDark;
         if (dark) {
             bg = 0x121418;
@@ -74,6 +98,63 @@ struct Theme {
         accentText = 0x0F2638;
         accent2 = 0x2F5675;
         accent2Text = 0xFFFFFF;
+        if (look == 1 && dark) {
+            // high contrast, dark: black ground, white text, lines that stay visible on a projector
+            bg = 0x000000;
+            panel = 0x0B0C0E;
+            panel2 = 0x1A1C20;
+            line = 0x5C626B;
+            grid = 0x2A2D33;
+            hover = 0x343840;
+            text = 0xFFFFFF;
+            muted = 0xD2D6DB;
+            dim = 0xA9AFB7;
+            mint = 0x5CF2A0;
+            blue = 0x74C6FF;
+            coral = 0xFF9A5C;
+            red = 0xFF5E5E;
+            warn = 0xFFC75C;
+            accent = 0x74C6FF;
+            accentText = 0x000000;
+            accent2 = 0x1F4F7A;
+        } else if (look == 1) {
+            // high contrast, light: still pure white surfaces, black text, darker lines and signal colors
+            line = 0x6B7079;
+            grid = 0xC9CDD3;
+            hover = 0xDDEBF8;
+            text = 0x000000;
+            muted = 0x2C3036;
+            dim = 0x4D525A;
+            mint = 0x007A45;
+            blue = 0x0B5CA8;
+            coral = 0xB84A14;
+            red = 0xB51F1F;
+            warn = 0x8F5A00;
+            accent = 0x0B5CA8;
+            accentText = 0xFFFFFF;
+            accent2 = 0x0B3F6E;
+        } else if (look == 2) {
+            // dark room: near black, text a soft gray (never white), signal colors at about half their strength
+            bg = 0x08090A;
+            panel = 0x0D0E10;
+            panel2 = 0x141619;
+            line = 0x1F2226;
+            grid = 0x16181B;
+            hover = 0x1F2226;
+            text = 0x8C9199;
+            muted = 0x646A72;
+            dim = 0x4A4F56;
+            mint = 0x4F8C68;
+            blue = 0x4F7894;
+            coral = 0x94634B;
+            red = 0x9C4F4F;
+            warn = 0x94784C;
+            accent = 0x34536A;
+            accentText = 0xA9BAC7;
+            accent2 = 0x1E3242;
+            accent2Text = 0x9FAFBB;
+            glow = 0.55f;
+        }
         if (colorblindSafe) {
             // Okabe-Ito colors, safe for red-green color blindness: good = sky blue, quiet = purple, louder = yellow,
             // too loud / out of phase = orange and vermillion
@@ -89,6 +170,14 @@ struct Theme {
                 coral = 0xC77F00;
                 red = 0xC04A00;
                 warn = 0x9C8200;
+            }
+            // the dark room keeps the colorblind-safe colors apart, only dimmer
+            if (look == 2) {
+                mint = mix(bg, mint, 0.6);
+                blue = mix(bg, blue, 0.6);
+                coral = mix(bg, coral, 0.6);
+                red = mix(bg, red, 0.6);
+                warn = mix(bg, warn, 0.6);
             }
         }
     }

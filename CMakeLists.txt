@@ -117,3 +117,21 @@ if(BN_LOG_TEST)
   target_link_libraries(BinocularLogTest PRIVATE juce::juce_core
                         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
+
+# pictures of the window without a DAW (tools/screenshots.cpp): every page, look and size as PNG files
+# 2026-12-16 (Bernd's rule: a picture before every push): renders the real editor code, so the pictures show exactly
+# what the plug-in draws. Not built by the release workflow.
+option(BN_SHOTS "Build the screenshot tool" OFF)
+if(BN_SHOTS)
+  juce_add_gui_app(BinocularShots PRODUCT_NAME "BinocularShots")
+  target_sources(BinocularShots PRIVATE tools/screenshots.cpp
+    src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp src/ErrorLog.cpp
+    src/PluginEditorLoudness.cpp src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp
+    third_party/wdl/fft.c)
+  target_include_directories(BinocularShots PRIVATE src third_party/wdl)
+  target_compile_definitions(BinocularShots PRIVATE WDL_FFT_REALSIZE=8 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1 JucePlugin_Name="Binocular" JucePlugin_VersionString="${PROJECT_VERSION}"
+    JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0 JUCE_USE_XRENDER=0)
+  target_link_libraries(BinocularShots PRIVATE BinocularFonts juce::juce_audio_processors juce::juce_gui_basics
+    PUBLIC juce::juce_recommended_config_flags)
+endif()

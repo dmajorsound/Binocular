@@ -5,10 +5,11 @@
 //
 //    Fonts and helpers     the embedded fonts, number formatting, the loudness targets, timecode
 //    Window                construction, size, the frame loop (paint), hit testing
-//    Header                power, name, format tag, tabs, theme, help
+//    Header                power, name, format tag, tabs, settings, help, theme
+//    Readings strip        momentary, short-term, integrated and the verdict, on every page
 //    Display pages         correlation / mono loss (drawBands), goniometer, 5.1 vectorscope, loudness
 //    Below the display     the total correlation bar, the controls (knobs and buttons), drop-down lists
-//    Help, footer, status  the help panel, version and update note, the status line
+//    Help, footer, status  the help and settings panels, version and update note, the status line
 //    Mouse and keys        clicks, drags, the mouse wheel, keyboard shortcuts, the update menu
 //
 //  Layout: every position is in units of the 680 x 520 base window. ux() and uy() turn units into pixels; usc is the
@@ -254,7 +255,7 @@ void BinocularEditor::paintFrame(juce::Graphics& g) {
     const double now = juce::Time::getMillisecondCounterHiRes();
     frameDt = lastFrame > 0 ? juce::jlimit(1.0 / 120, 0.1, (now - lastFrame) / 1000.0) : 1.0 / 60;
     lastFrame = now;
-    th.set(proc.get(bn::pTheme) < 0.5, proc.get(bn::pColors) >= 0.5);
+    th.set(proc.get(bn::pTheme) < 0.5, proc.get(bn::pColors) >= 0.5, (int)std::floor(proc.get(bn::pLook) + 0.5));
 
     // ---- layout: the scale that fits the 680 x 520 base into the window; the rest goes to the display
     const float w = (float)getWidth(), h = (float)getHeight();
@@ -273,7 +274,26 @@ void BinocularEditor::paintFrame(juce::Graphics& g) {
         listOpen = 0;
     if (listOpen == 5 && !downmixShown())
         listOpen = 0;
+    if (listOpen && listOpen != 4 && proc.get(bn::pControls) >= 0.5)
+        listOpen = 0;  // the bar with their boxes is folded away
     hits.clear();
+
+    // ---- where the parts sit (units). The readings strip runs from 52 to 96 on every page; the display starts below.
+    // Band pages: the controls box ends at 470 (104 units high, folded 26); the total bar sits 19 units above it.
+    // Loudness: the display reaches down to 470 (its own controls are the bar on its top).
+    // 2026-12-16 (Bernd's wish "a collapsible settings section, so the main view stays calm"): folded controls give
+    // their room to the display. Rejected: hiding the controls completely (the time offset and the polarity are
+    // readings, so the folded row keeps them in one line).
+    const int view = (int)std::floor(proc.get(bn::pView) + 0.5);
+    dTop = 104;
+    if (view == 3) {
+        dH = 470 + ex - dTop;
+    } else {
+        cH = controlsShown() ? 104.0f : 26.0f;
+        cTop = 470 + ex - cH;
+        totalY = cTop - 19;
+        dH = totalY - 9 - dTop;
+    }
 
     // ---- drawing, from back to front
     const float scale = juce::jmax(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
@@ -281,14 +301,14 @@ void BinocularEditor::paintFrame(juce::Graphics& g) {
     c.colour(th.bg);
     g.fillAll();
     drawHeader(c);
+    computeVerdicts();
+    drawStrip(c);
 
     // the display panel
-    const int view = (int)std::floor(proc.get(bn::pView) + 0.5);
-    const float panelH = (view == 3 ? 418 : 286) + ex;  // loudness: the display also takes the room of the controls
     c.colour(th.panel);
-    c.box(ux(16), uy(52), (648 + wx) * usc, panelH * usc, 10 * usc);
+    c.box(ux(16), uy(dTop), (648 + wx) * usc, dH * usc, 10 * usc);
     c.colour(th.line);
-    c.frame(ux(16), uy(52), (648 + wx) * usc, panelH * usc, 10 * usc);
+    c.frame(ux(16), uy(dTop), (648 + wx) * usc, dH * usc, 10 * usc);
     if (view <= 1)
         drawBands(c);
     else if (view == 2) {
@@ -299,20 +319,14 @@ void BinocularEditor::paintFrame(juce::Graphics& g) {
     } else
         drawLoudness(c);
 
-    // switched off: a small label at the top of the display
-    if (proc.get(bn::pFreeze) >= 0.5) {
-        const float px = view == 3 ? ux(66) : view == 2 ? ux(26) : ux(16) + (648 + wx) * usc / 2 - 32 * usc;
-        const float py = view == 3 ? uy(172) : uy(62);
-        c.colour(th.accent);
-        c.box(px, py, 64 * usc, 18 * usc, 9 * usc);
-        c.colour(th.accentText);
-        c.textC(fonts.tabOn, "Paused", px + 32 * usc, py + 9 * usc);
-    }
+    // (switched off or held: the "Paused" / "Held" tag sits in the readings strip, the same place on every page;
+    // 2026-12-16, before it moved from page to page over the display)
     if (view != 3)
         drawTotal(c);
     drawControls(c);
     drawList(c);
     drawHelp(c);
+    drawSettings(c);
     drawFooter(c);
     drawStatus(c);
     lastHits = hits;
@@ -390,6 +404,27 @@ void BinocularEditor::drawHeader(bn::Canvas& c) {
         c.textC(fonts.tiny, tag, tagX + tagW / 2, tagY);
         addHit(hSurroundTag, tagX, tagY - 6.5f * usc, tagW, 13 * usc);
     }
+    // settings: a gear, left of help. 2026-12-16 (Bernd's wish): the window size, the look (high contrast, dark room),
+    // the colors and the DAW transport live in one panel, so the main view stays calm. Rejected: buttons for them in
+    // the header (too many small things next to the tabs) and in the help panel (help is for reading, not settings).
+    {
+        const float gx = ux(598) + wp, gy = uy(26);
+        addHitCircle(hSettings, gx, gy, 12 * usc);
+        c.colour(settingsOpen ? th.accent : (hover == hSettings ? th.hover : th.panel));
+        c.disc(gx, gy, 11 * usc);
+        if (!settingsOpen) {
+            c.colour(th.line);
+            c.ring(gx, gy, 11 * usc, c.hair);
+        }
+        c.colour(settingsOpen ? th.accentText : (hover == hSettings ? th.text : th.muted));
+        c.ring(gx, gy, 3.6f * usc, 1.5f * usc);
+        for (int i = 0; i < 8; i++) {  // eight teeth around the ring
+            const float a = i * 0.7854f;
+            c.line(gx + std::sin(a) * 4.8f * usc, gy - std::cos(a) * 4.8f * usc, gx + std::sin(a) * 6.9f * usc,
+                   gy - std::cos(a) * 6.9f * usc, 2.0f * usc);
+        }
+    }
+
     // help: a round "?"
     const float qx = ux(627) + wp, qy = uy(26);
     addHitCircle(hHelp, qx, qy, 12 * usc);
@@ -421,6 +456,90 @@ void BinocularEditor::drawHeader(bn::Canvas& c) {
 }
 
 // =====================================================================================================================
+//  Readings strip
+// =====================================================================================================================
+
+// The readings strip under the header, the same on every page: momentary, short-term and integrated loudness in large
+// numbers, the "Paused" / "Held" tag, and at the right the verdict against the target.
+// Why (2026-12-16, Bernd's wish "larger, clearer numbers, the key values Momentary, Short-term and Integrated always
+// visible"): before, the loudness numbers were only on the loudness page, momentary and short-term even only in its
+// small bottom line; while watching the correlation the loudness was out of sight. Now they never move, whatever page
+// is open, and are readable from the mixing position. Rejected: the numbers in the header (no room next to the tabs
+// for numbers this large) and a fourth reading (true peak) in the strip (it has its own place on the loudness page;
+// three numbers stay easy to read at a glance).
+// The right end is kept for the verdict: dot, words and the distance to the target; the target profiles (their own
+// traffic light) can take this place.
+void BinocularEditor::drawStrip(bn::Canvas& c) {
+    const float wp = wx * usc;
+    const float x = ux(16), y = uy(52), w = (648 + wx) * usc, h = 44 * usc;
+    c.colour(th.panel);
+    c.box(x, y, w, h, 10 * usc);
+    c.colour(th.line);
+    c.frame(x, y, w, h, 10 * usc);
+
+    const Target& tg = bn::targetAt((int)std::floor(proc.get(bn::pTarget) + 0.5));
+    const bool still = paused();
+    const bool live = an.measuring && !still;
+    const float labelY = y + 11 * usc, valueY = y + 29 * usc;
+
+    // ---- the three numbers, each with a dot in its color against the target
+    struct Reading {
+        const char* label;
+        double v;
+        juce::uint32 dot;
+    };
+
+    const Reading rd[3] = {
+        {"MOMENTARY", an.momentary, th.loudness(an.momentary, tg.lufs, tg.tol)},
+        {"SHORT-TERM", an.shortTerm, th.loudness(an.shortTerm, tg.lufs, tg.tol)},
+        {"INTEGRATED", an.integrated, an.integrated <= -70 || useDialogNow ? th.dim : verdictColour[0]},
+    };
+    const float colX[3] = {ux(32), ux(158), ux(284)};
+    for (int k = 0; k < 3; k++) {
+        const bool has = rd[k].v > -70;
+        const float px = colX[k];
+        addHit(hStrip0 + k, px - 8 * usc, y, 120 * usc, h);
+        c.colour(has ? rd[k].dot : th.dim, k < 2 && !live ? 0.5f : 1.0f);
+        c.disc(px + 2.5f * usc, labelY, 2.5f * usc);
+        c.colour(hover == hStrip0 + k ? th.text : th.dim);
+        c.textL(fonts.caps, rd[k].label, px + 9 * usc, labelY);
+        const String vs = has ? oneDecimal(rd[k].v) : String("--");
+        // momentary and short-term follow the audio: while nothing is measured they step back (muted)
+        c.colour(!has ? th.dim : k < 2 && !live ? th.muted : th.text);
+        c.textL(fonts.valueHuge, vs, px - 1 * usc, valueY);
+        c.colour(th.dim);
+        c.textL(fonts.tiny, "LUFS", px + bn::Canvas::width(fonts.valueHuge, vs) + 4 * usc, valueY + 5 * usc);
+    }
+
+    // ---- switched off or held by the transport: a tag, always in this place
+    if (still) {
+        const bool held = proc.get(bn::pFreeze) < 0.5;  // not switched off, so the DAW transport holds it
+        const String t = held ? "Held" : "Paused";
+        const float tw = bn::Canvas::width(fonts.tabOn, t) + 20 * usc, tx = ux(410), ty = y + (44 - 18) / 2.0f * usc;
+        addHit(hPausedTag, tx, ty, tw, 18 * usc);
+        c.colour(th.accent);
+        c.box(tx, ty, tw, 18 * usc, 9 * usc);
+        c.colour(th.accentText);
+        c.textC(fonts.tabOn, t, tx + tw / 2, ty + 9 * usc);
+    }
+
+    // ---- the verdict, right-aligned: target name, then the words and the distance
+    const float right = ux(650) + wp;
+    const String head = verdictHead, detail = verdictShort;
+    const float hw = bn::Canvas::width(fonts.tabOn, head), dw = bn::Canvas::width(fonts.valueSmall, detail);
+    const float vw = juce::jmax(hw, dw);
+    addHit(hVerdict, right - vw - 16 * usc, y, vw + 16 * usc, h);
+    c.colour(verdictColour[0]);
+    c.disc(right - vw - 9 * usc, labelY + 1 * usc, 3.5f * usc);
+    c.colour(th.text);
+    c.textR(fonts.tabOn, head, right, labelY + 1 * usc);
+    c.colour(verdictColour[0] == th.dim ? th.dim : th.muted);
+    c.textR(fonts.valueSmall, detail, right, valueY + 1 * usc);
+    c.colour(th.dim);
+    c.textR(fonts.tiny, tg.name, right - vw - 18 * usc, labelY + 1 * usc);
+}
+
+// =====================================================================================================================
 //  Display pages
 // =====================================================================================================================
 
@@ -430,7 +549,7 @@ void BinocularEditor::drawHeader(bn::Canvas& c) {
 // curve shows a captured earlier state. In 5.1 the downmix row sits on top.
 void BinocularEditor::drawBands(bn::Canvas& c) {
     const bool mono = proc.get(bn::pView) >= 0.5;
-    const float gx = ux(46), gw = (608 + wx) * usc, gy = uy(62), gh = (250 + ex) * usc;
+    const float gx = ux(46), gw = (608 + wx) * usc, gy = uy(dTop + 10), gh = (dH - 36) * usc;
     const bool dmx = downmixShown();
     const float top = mono || dmx ? 26 * usc : 0;  // room on top for the range button and the downmix
     const double rangeDb = proc.get(bn::pRange) < 0.5 ? 24 : proc.get(bn::pRange) < 1.5 ? 48 : 96;
@@ -665,10 +784,10 @@ static void plotLine(juce::Image::BitmapData& bd, int W, int H, juce::Colour col
 // The goniometer page: the stereo trace in a square in the middle (mid up, side across, rotated 45 degrees as on a
 // classic scope), balance on the left, width on the right. In 5.1 the page shows the vectorscope instead.
 void BinocularEditor::drawGoniometer(bn::Canvas& c) {
-    const float dx = ux(16), dw = (648 + wx) * usc, dy = uy(52), dh = (286 + ex) * usc;
-    const float size = std::floor((262 + ex) * usc);
+    const float dx = ux(16), dw = (648 + wx) * usc, dy = uy(dTop), dh = dH * usc;
+    const float size = std::floor((dH - 24) * usc);
     const float cx = std::floor(dx + dw / 2), cy = std::floor(dy + dh / 2);
-    const bool frozen = proc.get(bn::pFreeze) >= 0.5;
+    const bool frozen = paused();
     const bool surround = an.channels >= 6;  // 5.1 and 7.1 (2026-12-16)
     // 5.1 is compared as a whole: its stereo downmix Lo / Ro
     const String first = surround ? "Lo" : "L";
@@ -807,10 +926,10 @@ void BinocularEditor::drawGoniometer(bn::Canvas& c) {
 // 7.1 (2026-12-16, Bernd's wish): the same picture with seven speakers; the angles match the analyzer's (Analyzer.cpp,
 // kAngle71), so the trace points at the speaker it should.
 void BinocularEditor::drawVectorscope(bn::Canvas& c) {
-    const float dx = ux(16), dw = (648 + wx) * usc, dy = uy(52), dh = (286 + ex) * usc;
-    const float size = std::floor((262 + ex) * usc);
+    const float dx = ux(16), dw = (648 + wx) * usc, dy = uy(dTop), dh = dH * usc;
+    const float size = std::floor((dH - 24) * usc);
     const float cx = std::floor(dx + dw / 2), cy = std::floor(dy + dh / 2) + 4 * usc;
-    const bool frozen = proc.get(bn::pFreeze) >= 0.5;
+    const bool frozen = paused();
     const float scale = 1.0f / c.hair;
     const int S = juce::jmax(8, (int)std::floor(size * scale));
     if (!vecImage.isValid() || vecImage.getWidth() != S || vecBg != th.panel) {
@@ -978,91 +1097,22 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
     }
 }
 
-// The loudness page, top to bottom:
-//   1. a slim bar: history span, target, measure mode, reset; on the right what to show (graph, meters, 5.1 order)
-//   2. the four numbers that decide a delivery (integrated, true peak, loudness range, dialog), each with its verdict
-//   3. the history graph (time runs left to right, now at the right edge) and the meters; each can be hidden
-//   4. one line for the rest: momentary, short-term, their maxima, timecode, measured time
-void BinocularEditor::drawLoudness(bn::Canvas& c) {
+// The loudness verdict against the target, every frame and on every page: the strip shows it next to the integrated
+// value, the loudness page colors its readings with it, and the status line explains it on hover.
+// 2026-12-16: moved out of drawLoudness, because the readings strip (on every page) needs it too.
+void BinocularEditor::computeVerdicts() {
     const int p = (int)std::floor(proc.get(bn::pTarget) + 0.5);
-    const int span = (int)std::floor(proc.get(bn::pSpan) + 0.5);
     const int measure = (int)std::floor(proc.get(bn::pMeasure) + 0.5);
     const Target& tg = bn::targetAt(p);
     const double target = tg.lufs, tol = tg.tol;
     const int peakLimit = tg.peak;
-    // cinema (2026-12-18): Leq(m) decides, so the graph shows no LUFS target line or band and colours every moment
-    // mint (colour tolerance 99 LU). Showing -23 as a target would suggest a LUFS spec that does not exist for cinema.
-    const bool cinema = tg.leqMax != 0;
-    const double colourTol = cinema ? 99.0 : tol;
-    static const double zoomLu[5] = {12, 18, 24, 32, 48}, zoomGrid[5] = {2, 3, 5, 10, 10};
-    const int zoom = juce::jlimit(0, 4, (int)std::floor(proc.get(bn::pLoudZoom) + 0.5));
-    const double R = zoomLu[zoom], gridStep = zoomGrid[zoom];
-    const double lo = target - R * 26 / 32, hi = target + R * 6 / 32;  // the target at 80 % of the height
-    const bool live = an.measuring && proc.get(bn::pFreeze) < 0.5;
-    const bool showGraph = proc.get(bn::pShowGraph) >= 0.5, showMeters = proc.get(bn::pShowMeters) >= 0.5;
-    const bool showSpec = proc.get(bn::pShowSpec) >= 0.5, wholeMix = proc.get(bn::pWholeMix) >= 0.5;
-    const float wp = wx * usc;
-    const float left = ux(26), right = ux(654) + wp;
-
-    // ---- top bar
-    const float tby = uy(62), tbh = 18 * usc;
-    float tx = left;
-    // the span box is 16 units wider than before 2026-12-16, so "Whole mix" fits next to its arrow
-    spanBox = {tx, tby, 70 * usc, tbh};
-    addHit(hSpan, tx, tby, spanBox.getWidth(), tbh);
-    dropdown(c, tx, tby, spanBox.getWidth(), tbh, hover == hSpan || listOpen == 1,
-             wholeMix ? String("Whole mix") : String(kSpanNames[span]), fonts.note);
-    tx += 76 * usc;
-    targetBox = {tx, tby, 128 * usc, tbh};
-    addHit(hTarget, tx, tby, targetBox.getWidth(), tbh);
-    dropdown(c, tx, tby, targetBox.getWidth(), tbh, hover == hTarget || listOpen == 3, tg.name, fonts.note);
-    tx += 134 * usc;
-    measureBox = {tx, tby, 70 * usc, tbh};
-    addHit(hMeasure, tx, tby, measureBox.getWidth(), tbh);
-    dropdown(c, tx, tby, measureBox.getWidth(), tbh, hover == hMeasure || listOpen == 2, kMeasureNames[measure],
-             fonts.note);
-    tx += 76 * usc;
-    addHit(hLoudReset, tx, tby, 46 * usc, tbh);
-    button(c, tx, tby, 46 * usc, tbh, false, hover == hLoudReset, "Reset");
-    // the loudness report (2026-12-16): next to Reset, because both act on the measurement as a whole
-    tx += 52 * usc;
-    addHit(hReport, tx, tby, 52 * usc, tbh);
-    button(c, tx, tby, 52 * usc, tbh, false, hover == hReport, "Report");
-    // right: what to show, and in 5.1 the meter order
-    const int nch = an.channels;
-    const bool filmOrder = nch >= 6 && proc.get(bn::pMeterOrder) >= 0.5;
-    float rx = right;
-    rx -= 52 * usc;
-    addHit(hShowMeters, rx, tby, 52 * usc, tbh);
-    button(c, rx, tby, 52 * usc, tbh, showMeters, hover == hShowMeters, "Meters");
-    rx -= 54 * usc;
-    addHit(hShowGraph, rx, tby, 50 * usc, tbh);
-    button(c, rx, tby, 50 * usc, tbh, showGraph, hover == hShowGraph, "Graph");
-    // the spec check (2026-12-16): a switch like Graph and Meters, so each part of the page can be hidden alike
-    rx -= 54 * usc;
-    addHit(hShowSpec, rx, tby, 50 * usc, tbh);
-    button(c, rx, tby, 50 * usc, tbh, showSpec, hover == hShowSpec, "Spec");
-    if (nch >= 6 && showMeters) {
-        rx -= 58 * usc;
-        orderBox = {rx, tby, 54 * usc, tbh};
-        addHit(hMeterOrder, rx, tby, 54 * usc, tbh);
-        dropdown(c, rx, tby, 54 * usc, tbh, hover == hMeterOrder || listOpen == 6, filmOrder ? "Film" : "ITU",
-                 fonts.note);
-    }
-
-    // ---- the verdict, as colors on the readings and as text on hover
+    const bool live = an.measuring && !paused();
     const double tp = an.truePeakMax > 0 ? 20 * std::log10(an.truePeakMax) : -200;
     const double wide = tg.film ? 20 : 15;
     // dialog-gated targets (Netflix, Prime Video, ATSC long-form) judge the dialog once enough of it is found
-    const bool useDialog = tg.dialog && an.dialog > -70 && an.dialogShare >= 0.1;
+    useDialogNow = tg.dialog && an.dialog > -70 && an.dialogShare >= 0.1;
+    const bool useDialog = useDialogNow;
     const double judged = useDialog ? an.dialog : an.integrated;
-    auto judgeColour = [&](double v) {
-        return v <= -70                       ? th.dim
-               : std::fabs(v - target) <= tol ? th.mint
-               : !tg.streaming                ? th.red
-               : v > target                   ? th.warn
-                                              : th.blue;
-    };
     {
         const String name = tg.name;
         String head, detail;
@@ -1152,9 +1202,105 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         }
     }
 
-    // ---- the four numbers that decide a delivery, each with its verdict in one short line
+    // the short form for the strip: the verdict and how far from the target
+    verdictHead = verdictText[0].upToFirstOccurrenceOf(":", false, false);
+    if (judged <= -70)
+        verdictShort = verdictText[0].fromFirstOccurrenceOf(": ", false, false).upToLastOccurrenceOf(".", false, false);
+    else {
+        const double dev = judged - target;
+        verdictShort = (useDialog ? "dialog " : "") + String(dev >= 0 ? "+" : "") + oneDecimal(dev) + " LU";
+    }
+}
+
+// The loudness page, top to bottom (momentary, short-term and integrated are in the readings strip above it):
+//   1. a slim bar: history span, target, measure mode, reset; on the right what to show (graph, meters, 5.1 order)
+//      and the chevron that folds the bar away (then the numbers move up and the graph gets its room)
+//   2. the three numbers that complete a delivery check (true peak, loudness range, dialog), each with its verdict
+//   3. the history graph (time runs left to right, now at the right edge) and the meters; each can be hidden
+//   4. one line for the rest: the maxima, timecode, measured time
+// 2026-12-16 (Bernd's wish "key values always visible"): integrated, momentary and short-term moved from this page
+// into the strip, which is on every page; here they would only be shown twice.
+void BinocularEditor::drawLoudness(bn::Canvas& c) {
+    const int p = (int)std::floor(proc.get(bn::pTarget) + 0.5);
+    const int span = (int)std::floor(proc.get(bn::pSpan) + 0.5);
+    const int measure = (int)std::floor(proc.get(bn::pMeasure) + 0.5);
+    const Target& tg = bn::targetAt(p);
+    const double target = tg.lufs, tol = tg.tol;
+    const int peakLimit = tg.peak;
+    // cinema (2026-12-18): Leq(m) decides, so the graph shows no LUFS target line or band and colours every moment
+    // mint (colour tolerance 99 LU). Showing -23 as a target would suggest a LUFS spec that does not exist for cinema.
+    const bool cinema = tg.leqMax != 0;
+    const double colourTol = cinema ? 99.0 : tol;
+    static const double zoomLu[5] = {12, 18, 24, 32, 48}, zoomGrid[5] = {2, 3, 5, 10, 10};
+    const int zoom = juce::jlimit(0, 4, (int)std::floor(proc.get(bn::pLoudZoom) + 0.5));
+    const double R = zoomLu[zoom], gridStep = zoomGrid[zoom];
+    const double lo = target - R * 26 / 32, hi = target + R * 6 / 32;  // the target at 80 % of the height
+    const bool live = an.measuring && !paused();
+    const bool showGraph = proc.get(bn::pShowGraph) >= 0.5, showMeters = proc.get(bn::pShowMeters) >= 0.5;
+    const bool showSpec = proc.get(bn::pShowSpec) >= 0.5, wholeMix = proc.get(bn::pWholeMix) >= 0.5;
+    const float wp = wx * usc;
+    const float left = ux(26), right = ux(654) + wp;
+
+    // ---- top bar (folded away: only the chevron stays, at the same place)
+    const float tby = uy(dTop + 10), tbh = 18 * usc;
+    const bool bar = controlsShown();
+    controlsToggle(c, right - 8 * usc, tby + tbh / 2);
+    const int nch = an.channels;
+    const bool filmOrder = nch >= 6 && proc.get(bn::pMeterOrder) >= 0.5;
+    float tx = left;
+    if (bar) {
+        // the span box is 16 units wider than before 2026-12-16, so "Whole mix" fits next to its arrow
+        spanBox = {tx, tby, 70 * usc, tbh};
+        addHit(hSpan, tx, tby, spanBox.getWidth(), tbh);
+        dropdown(c, tx, tby, spanBox.getWidth(), tbh, hover == hSpan || listOpen == 1,
+                 wholeMix ? String("Whole mix") : String(kSpanNames[span]), fonts.note);
+        tx += 76 * usc;
+        targetBox = {tx, tby, 128 * usc, tbh};
+        addHit(hTarget, tx, tby, targetBox.getWidth(), tbh);
+        dropdown(c, tx, tby, targetBox.getWidth(), tbh, hover == hTarget || listOpen == 3, tg.name, fonts.note);
+        tx += 134 * usc;
+        measureBox = {tx, tby, 70 * usc, tbh};
+        addHit(hMeasure, tx, tby, measureBox.getWidth(), tbh);
+        dropdown(c, tx, tby, measureBox.getWidth(), tbh, hover == hMeasure || listOpen == 2, kMeasureNames[measure],
+                 fonts.note);
+        tx += 76 * usc;
+        addHit(hLoudReset, tx, tby, 46 * usc, tbh);
+        button(c, tx, tby, 46 * usc, tbh, false, hover == hLoudReset, "Reset");
+        // the loudness report (2026-12-16): next to Reset, because both act on the measurement as a whole
+        tx += 52 * usc;
+        addHit(hReport, tx, tby, 52 * usc, tbh);
+        button(c, tx, tby, 52 * usc, tbh, false, hover == hReport, "Report");
+        // right: what to show, and in 5.1 / 7.1 the meter order (left of the chevron)
+        float rx = right - 22 * usc;
+        rx -= 52 * usc;
+        addHit(hShowMeters, rx, tby, 52 * usc, tbh);
+        button(c, rx, tby, 52 * usc, tbh, showMeters, hover == hShowMeters, "Meters");
+        rx -= 54 * usc;
+        addHit(hShowGraph, rx, tby, 50 * usc, tbh);
+        button(c, rx, tby, 50 * usc, tbh, showGraph, hover == hShowGraph, "Graph");
+        // the spec check (2026-12-16): a switch like Graph and Meters, so each part of the page can be hidden alike
+        rx -= 54 * usc;
+        addHit(hShowSpec, rx, tby, 50 * usc, tbh);
+        button(c, rx, tby, 50 * usc, tbh, showSpec, hover == hShowSpec, "Spec");
+        if (nch >= 6 && showMeters) {
+            rx -= 58 * usc;
+            orderBox = {rx, tby, 54 * usc, tbh};
+            addHit(hMeterOrder, rx, tby, 54 * usc, tbh);
+            dropdown(c, rx, tby, 54 * usc, tbh, hover == hMeterOrder || listOpen == 6, filmOrder ? "Film" : "ITU",
+                     fonts.note);
+        }
+    }
+
+    // ---- the verdict (computeVerdicts, every frame): colors on the readings and text on hover
+    const double tp = an.truePeakMax > 0 ? 20 * std::log10(an.truePeakMax) : -200;
+    const double wide = tg.film ? 20 : 15;
+    const bool useDialog = useDialogNow;
+
+    // ---- the three numbers that complete a delivery check, each with its verdict in one short line
+    // (2026-12-16: integrated moved to the strip; the three left get its large figures, a third of the width each)
+    const float statsY = dTop + (bar ? 36 : 10);  // units; folded bar: the numbers move up into its place
     {
-        const float sy = uy(88), colW = (right - left) / 4;
+        const float sy = uy(statsY), colW = (right - left) / 3;
         const double dev = (useDialog ? an.dialog : an.integrated) - target;
         const String devText = String(dev >= 0 ? "+" : "") + oneDecimal(dev) + " LU";
 
@@ -1168,17 +1314,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             int id;
         };
 
-        String n0, n3;
-        if (an.integrated <= -70)
-            n0 = live ? "measuring ..." : measure >= 1 ? "starts when the DAW plays" : "no signal yet";
-        else if (cinema)  // 2026-12-18: the LUFS value is information only, Leq(m) decides
-            n0 = "info only, judged in Leq(m)";
-        else if (tg.dialog && useDialog)
-            n0 = "full mix; " + String(tg.name) + " judges the dialog";
-        else if (tg.dialog)
-            n0 = verdictText[0].upToFirstOccurrenceOf(":", false, false) + ", " + devText + ", little dialog";
-        else
-            n0 = verdictText[0].upToFirstOccurrenceOf(":", false, false) + ", " + devText;
+        String n3;
         if (an.measuredSlots <= 0 || an.dialog <= -70)
             n3 = an.measuredSlots > 0 ? "no dialog found yet" : "--";
         else if (tg.dialog && useDialog)
@@ -1186,12 +1322,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         else
             n3 = String((int)std::floor(an.dialogShare * 100 + 0.5)) + " % of the time";
         const bool tpHas = an.truePeakMax > 0;
-        const Stat st[4] = {
-            {"INTEGRATED", an.integrated, an.integrated > -70, "LUFS",
-             an.integrated <= -70       ? th.dim
-             : (tg.dialog && useDialog) ? th.dim
-                                        : verdictColour[0],
-             n0, hReading0 + 2},
+        const Stat st[3] = {
             {"TRUE PEAK MAX", tp, tpHas, "dBTP", verdictColour[1],
              !tpHas           ? String("no signal yet")
              : tp > peakLimit ? "too high, limit " + String(peakLimit)
@@ -1211,7 +1342,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
                                         : th.muted,
              n3, hReading0 + 3},
         };
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < 3; k++) {
             const auto& t = st[k];
             const float cx = left + k * colW, px = cx + (k ? 14 * usc : 0);
             if (k) {
@@ -1221,24 +1352,24 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             addHit(t.id, cx, sy, colW, 58 * usc);
             c.colour(th.dim);
             c.textL(fonts.caps, t.label, px, sy + 5 * usc);
-            const juce::Font& vf = k == 0 ? fonts.valueHuge : fonts.valueLarge;
+            const juce::Font& vf = fonts.valueHuge;
             const String vs = t.has ? oneDecimal(t.v) : String("--");
-            const float vy = sy + (k == 0 ? 26 : 27) * usc;
+            const float vy = sy + 26 * usc;
             c.colour(t.has ? th.text : th.dim);
             c.textL(vf, vs, px - 1 * usc, vy);
             c.colour(th.dim);
-            c.textL(fonts.tiny, t.unit, px + bn::Canvas::width(vf, vs) + 4 * usc, vy + (k == 0 ? 5 : 3.5f) * usc);
+            c.textL(fonts.tiny, t.unit, px + bn::Canvas::width(vf, vs) + 4 * usc, vy + 5 * usc);
             c.colour(t.dot);
             c.disc(px + 3 * usc, sy + 50 * usc, 2.6f * usc);
             c.colour(th.muted);
             c.textL(fonts.tiny, t.note, px + 10 * usc, sy + 50 * usc);
         }
         c.colour(th.line);
-        c.hline(left, uy(152), right - left);
+        c.hline(left, uy(statsY + 64), right - left);
     }
 
     // ---- the content area: graph and meters
-    const float cy0 = uy(168), cy1 = uy(428 + ex);  // the bar area; time labels and the info line below
+    const float cy0 = uy(statsY + 80), cy1 = uy(428 + ex);  // the bar area; time labels and the info line below
     const float gh = cy1 - cy0;
     // the spec check takes a column on the left (2026-12-16); graph and meters share what is left. A spec overlay on
     // the graph was rejected: it would hide the newest loudness, which is what one watches while mixing.
@@ -1416,7 +1547,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         const float pspan = (nch - 1) * pstep + pw;
         c.colour(th.dim);
         c.textC(fonts.caps, nch >= 6 ? "PEAK dBTP" : "PEAK", px0 + pspan / 2, headY);
-        const bool frozen = proc.get(bn::pFreeze) >= 0.5;
+        const bool frozen = paused();
         // the analyzer's channels: L R C LFE Ls Rs, in 7.1 L R C LFE Lss Rss Lrs Rrs; the order on screen:
         //   ITU   L R C LFE Ls Rs            7.1: L R C LFE Lss Rss Lrs Rrs
         //   Film  L C R Ls Rs LFE            7.1: L C R Lss Rss Lrs Rrs LFE (Pro Tools' film order)
@@ -1490,8 +1621,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         const auto lv = [](double v) {
             return v > -70 ? oneDecimal(v) : String("--");
         };
-        item(hReading0 + 0, "Momentary", lv(an.momentary), live ? th.text : th.muted);
-        item(hReading0 + 1, "Short-term", lv(an.shortTerm), live ? th.text : th.muted);
+        // (momentary and short-term themselves are in the readings strip since 2026-12-16)
         item(hMaxMomentary, "Max M", lv(an.momentaryMax), th.text);
         item(hMaxShort, "Max S", lv(an.shortTermMax), th.text);
         c.colour(th.dim);
@@ -1530,7 +1660,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
 
 // The total: the full signal's correlation on one classic bar from -1 to +1, with its held low.
 void BinocularEditor::drawTotal(bn::Canvas& c) {
-    const float y = uy(347 + ex), h = 10 * usc, x = ux(54), w = (562 + wx) * usc;
+    const float y = uy(totalY), h = 10 * usc, x = ux(54), w = (562 + wx) * usc;
     c.colour(th.muted);
     c.textL(fonts.label, "Total", ux(16), y + h / 2);
     c.colour(th.panel2);
@@ -1567,7 +1697,7 @@ void BinocularEditor::knob(bn::Canvas& c, int id, float cx, float cy, float r, d
                            const String& value) {
     const bool hot = hover == id || dragId == id || (id == hBands && dragId == hSelectivity);
     c.colour(th.muted);
-    c.textC(fonts.label, label, cx, uy(382 + ex));
+    c.textC(fonts.label, label, cx, uy(cTop + 16));
     c.colour(th.dark ? (hot ? th.line : th.panel2) : (hot ? 0xC9DDEEu : th.line));
     c.arc(cx, cy, r, -2.356f, 2.356f, 3 * usc);
     if (f > 0.002) {
@@ -1578,7 +1708,7 @@ void BinocularEditor::knob(bn::Canvas& c, int id, float cx, float cy, float r, d
     c.colour(th.text);
     c.line(cx, cy, cx + std::sin(a) * (r - 6 * usc), cy - std::cos(a) * (r - 6 * usc), 1.6f * usc);
     c.colour(th.text);
-    c.textC(fonts.knobValue, value, cx, uy(454 + ex));
+    c.textC(fonts.knobValue, value, cx, uy(cTop + 88));
     addHitCircle(id, cx, cy, r + 8 * usc);
 }
 
@@ -1652,20 +1782,66 @@ void BinocularEditor::knobDefault(int id) {
 
 // The control strip under the display (correlation, mono loss, goniometer): knobs for bands and averaging, the offset
 // readout, the reference curve and the hold switch. The goniometer page shows only what acts on it.
+// Folded (2026-12-16, Bernd's wish "a collapsible settings section"): one slim row that keeps the readings (time
+// offset, polarity) and the chevron to open it again; the display takes the room. The chevron sits at the top right
+// in both states, so it is always found in the same place (on the loudness page too).
 void BinocularEditor::drawControls(bn::Canvas& c) {
     if ((int)std::floor(proc.get(bn::pView) + 0.5) == 3)
         return;  // the loudness page keeps its controls in its top bar
-    const float x = ux(16), w = (648 + wx) * usc, y = uy(366 + ex), h = 104 * usc;
+    const float x = ux(16), w = (648 + wx) * usc, y = uy(cTop), h = cH * usc;
     const float wp = wx * usc;
     c.colour(th.panel);
     c.box(x, y, w, h, 10 * usc);
     c.colour(th.line);
     c.frame(x, y, w, h, 10 * usc);
-    const float labelY = uy(382 + ex), by = uy(407 + ex), bh = 22 * usc, noteY = uy(454 + ex);
+    const bool shown = controlsShown();
+    controlsToggle(c, ux(650) + wp, shown ? uy(cTop + 13) : y + h / 2);
+    if (!shown) {
+        // folded: "Controls" to open it, then the offset and polarity in one line
+        const float my = y + h / 2;
+        const float lw = bn::Canvas::width(fonts.label, "Controls");
+        addHit(hControlsToggle, ux(16), y, lw + 30 * usc, h);
+        c.colour(hover == hControlsToggle ? th.text : th.muted);
+        c.textL(fonts.label, "Controls", ux(30), my);
+        String o = "Offset --";
+        if (an.offsetFound) {
+            const double ms = std::fabs(an.offsetSamples) / an.sampleRate * 1000;
+            o = "Offset " + (ms < 0.995 ? String(ms, 2) : ms < 9.95 ? String(ms, 1) : String(ms, 0)) + " ms";
+        }
+        float ix = ux(30) + lw + 26 * usc;
+        c.colour(th.line);
+        c.vline(ix - 13 * usc, my - 6 * usc, 12 * usc);
+        addHit(hOffset, ix, y, bn::Canvas::width(fonts.small, o), h);
+        c.colour(an.offsetFound ? th.text : th.dim);
+        c.textL(fonts.small, o, ix, my);
+        ix += bn::Canvas::width(fonts.small, o) + 16 * usc;
+        if (an.offsetFound) {
+            if (an.polarity < 0) {
+                const float pw = bn::Canvas::width(fonts.label, "Polarity flipped") + 16 * usc;
+                c.colour(th.red);
+                c.box(ix, my - 8 * usc, pw, 16 * usc, 8 * usc);
+                c.colour(th.dark ? th.bg : 0xFFFFFFu);
+                c.textC(fonts.label, "Polarity flipped", ix + pw / 2, my);
+            } else {
+                c.colour(th.mint);
+                c.textL(fonts.small, "Polarity OK", ix, my);
+            }
+        }
+        // the hold state stays readable too, right of the readings
+        const double hold = proc.get(bn::pHold);
+        c.colour(th.dim);
+        c.textR(fonts.small,
+                String("Hold lows ") + (hold < 0.5   ? "off"
+                                        : hold < 1.5 ? "3 s"
+                                                     : "infinite"),
+                ux(632) + wp, my);
+        return;
+    }
+    const float labelY = uy(cTop + 16), by = uy(cTop + 41), bh = 22 * usc, noteY = uy(cTop + 88);
     const int view = (int)std::floor(proc.get(bn::pView) + 0.5);
 
     // Bands, Averaging, Offset, Reference, Hold. The goniometer page shows only what acts on it.
-    const float ky = uy(418 + ex), kr = 17 * usc;
+    const float ky = uy(cTop + 52), kr = 17 * usc;
     const bool selectivity = dragId == hSelectivity || (hover == hBands && altDown);  // Alt on Bands: selectivity
     const String v1 =
         selectivity ? "Sel. " + String((int)std::floor(proc.get(bn::pSelectivity) + 0.5)) + " %"
@@ -1680,7 +1856,7 @@ void BinocularEditor::drawControls(bn::Canvas& c) {
     const bool surround = an.channels >= 6;  // 5.1 and 7.1 (2026-12-16)
     const String first = surround ? "Lo" : "left";
     const String second = surround ? "Ro" : "right";
-    const float ofx = ux(272) + std::floor(wp / 2), ofw = 140 * usc, ofy = uy(396 + ex), ofh = 46 * usc;
+    const float ofx = ux(272) + std::floor(wp / 2), ofw = 140 * usc, ofy = uy(cTop + 30), ofh = 46 * usc;
     c.colour(th.muted);
     c.textC(fonts.label, "Offset", ofx + ofw / 2, labelY);
     c.colour(th.panel2);
@@ -1822,7 +1998,7 @@ void BinocularEditor::drawList(bn::Canvas& c) {
     const float lx = owner.getX();
     float ly = up ? owner.getY() - lh - 4 * usc : owner.getBottom() + 4 * usc;
     if (listOpen == 4)
-        ly = juce::jmax(uy(56), juce::jmin(owner.getBottom() + 4 * usc, uy(332 + ex) - lh));
+        ly = juce::jmax(uy(dTop + 4), juce::jmin(owner.getBottom() + 4 * usc, uy(332 + ex) - lh));
 
     // the panel, then the entries: titles in a faint color, the current choice in blue
     c.colour(th.panel);
@@ -1886,8 +2062,9 @@ void BinocularEditor::listPick(int k) {
 void BinocularEditor::drawHelp(bn::Canvas& c) {
     if (!helpOpen)
         return;
-    const float dw = (648 + wx) * usc, dh = (286 + ex) * usc;
-    const float pw = juce::jmin(560 * usc, dw - 24 * usc), ph = juce::jmin(262 * usc, dh - 16 * usc);
+    // over the strip and the display (2026-12-16: the display alone became too short for it on the band pages)
+    const float dw = (648 + wx) * usc, dh = (418 + ex) * usc;
+    const float pw = juce::jmin(560 * usc, dw - 24 * usc), ph = juce::jmin(282 * usc, dh - 16 * usc);
     const float px = ux(16) + (dw - pw) / 2, py = uy(52) + (dh - ph) / 2;
     addHit(hHelpPanel, px, py, pw, ph);
     c.colour(th.panel2);
@@ -1919,6 +2096,9 @@ void BinocularEditor::drawHelp(bn::Canvas& c) {
     y += 22 * usc;
     c.textL(fonts.small, "On a 5.1 or 7.1 track Binocular switches by itself and measures all the channels.", x, y);
     y += 22 * usc;
+    c.textL(fonts.small, "Keys: R new measurement, P pause, C controls, S settings, 1 to 4 the pages, Esc closes.", x,
+            y);
+    y += 22 * usc;
     c.colour(th.muted);
     c.textL(fonts.small, "Move the mouse over any control: its explanation shows at the bottom left.", x, y);
     // Read Manual
@@ -1928,12 +2108,129 @@ void BinocularEditor::drawHelp(bn::Canvas& c) {
     c.box(mx, my, mw, mh, mh / 2);
     c.colour(th.accentText);
     c.textC(fonts.tabOn, "Read Manual", mx + mw / 2, my + mh / 2);
-    // colors: standard or colorblind-safe
-    const bool safe = proc.get(bn::pColors) >= 0.5;
-    const String ct = safe ? "Colors: Colorblind-safe" : "Colors: Standard";
-    const float cw = bn::Canvas::width(fonts.small, ct) + 24 * usc;
-    addHit(hColors, x, my, cw, mh);
-    button(c, x, my, cw, mh, safe, hover == hColors, ct);
+    // colors, size and look: in the settings (the gear); 2026-12-16 the colors button moved there from here
+    c.colour(th.muted);
+    c.textL(fonts.small, "Window size, look, colors and the DAW transport: the gear in the header.", x, my + mh / 2);
+}
+
+// The settings panel (the gear in the header), over the strip and the display like the help:
+//   Window size   Small / Medium / Large (or drag the corner)
+//   Look          Standard / High contrast / Dark room
+//   Colors        Standard / Colorblind-safe
+//   DAW stops     Keep running / Hold the picture
+//   DAW plays     Go on / New measurement
+//   and the keys.
+// 2026-12-16 (Bernd's wishes: scalable window for mixer screens and laptops, high contrast and dark room, coupling to
+// the DAW transport, a calm main view): these are set once per room or project, not during the mix, so they sit in
+// one panel instead of in the main view.
+void BinocularEditor::drawSettings(bn::Canvas& c) {
+    if (!settingsOpen)
+        return;
+    const float dw = (648 + wx) * usc, dh = (418 + ex) * usc;
+    const float pw = juce::jmin(560 * usc, dw - 24 * usc), ph = juce::jmin(262 * usc, dh - 16 * usc);
+    const float px = ux(16) + (dw - pw) / 2, py = uy(52) + (dh - ph) / 2;
+    addHit(hSettingsPanel, px, py, pw, ph);
+    c.colour(th.panel2);
+    c.box(px, py, pw, ph, 10 * usc);
+    c.colour(th.line);
+    c.frame(px, py, pw, ph, 10 * usc);
+    c.colour(th.text);
+    c.textL(fonts.helpTitle, "Settings", px + 20 * usc, py + 26 * usc);
+    addHit(hSettingsClose, px + pw - 34 * usc, py + 12 * usc, 26 * usc, 26 * usc);
+    c.colour(hover == hSettingsClose ? th.text : th.muted);
+    c.line(px + pw - 27 * usc, py + 19 * usc, px + pw - 15 * usc, py + 31 * usc, 1.4f * usc);
+    c.line(px + pw - 15 * usc, py + 19 * usc, px + pw - 27 * usc, py + 31 * usc, 1.4f * usc);
+
+    // the rows: a label, then the choices as one segmented control
+    const float lx = px + 20 * usc, cx = px + 150 * usc;
+    float y = py + 58 * usc;
+    const auto row = [&](const char* label) {
+        c.colour(th.muted);
+        c.textL(fonts.label, label, lx, y);
+    };
+    const auto choice = [&](int number) {
+        return (int)std::floor(proc.get(number) + 0.5);
+    };
+
+    // window size: which preset the window has now (none while dragged to another size)
+    static const int sizes[3][2] = {{510, 390}, {680, 520}, {1020, 780}};
+    int sizeOn = -1;
+    for (int k = 0; k < 3; k++)
+        if (std::abs(getWidth() - sizes[k][0]) <= 2 && std::abs(getHeight() - sizes[k][1]) <= 2)
+            sizeOn = k;
+    static const char* sizeNames[3] = {"Small", "Medium", "Large"};
+    row("Window size");
+    segmented(c, hSize0, cx, y, sizeNames, 3, sizeOn);
+    c.colour(th.dim);
+    c.textL(fonts.note, "or drag the corner", cx + 3 * 92 * usc + 14 * usc, y);
+    y += 34 * usc;
+
+    static const char* lookNames[3] = {"Standard", "High contrast", "Dark room"};
+    row("Look");
+    segmented(c, hLook0, cx, y, lookNames, 3, choice(bn::pLook));
+    y += 34 * usc;
+
+    static const char* colorNames[2] = {"Standard", "Colorblind-safe"};
+    row("Colors");
+    segmented(c, hColor0, cx, y, colorNames, 2, choice(bn::pColors));
+    y += 34 * usc;
+
+    static const char* stopNames[2] = {"Keep running", "Hold the picture"};
+    row("When the DAW stops");
+    segmented(c, hStop0, cx, y, stopNames, 2, choice(bn::pOnStop));
+    y += 34 * usc;
+
+    static const char* playNames[2] = {"Go on", "New measurement"};
+    row("When the DAW plays");
+    segmented(c, hPlay0, cx, y, playNames, 2, choice(bn::pOnPlay));
+    y += 34 * usc;
+
+    // the keys, as a reminder
+    c.colour(th.dim);
+    c.textL(fonts.note, "Keys: R new measurement   P pause   C controls   S settings   1 to 4 pages   Esc closes", lx,
+            py + ph - 20 * usc);
+}
+
+// A choice of 2 or 3 as one row of joined buttons (like the page tabs): the one that is on is filled with the accent.
+// The ids are id0, id0 + 1, ... in the order of the labels; on = -1: none is on.
+void BinocularEditor::segmented(bn::Canvas& c, int id0, float x, float y, const char* const* labels, int n, int on) {
+    const float bw = 92 * usc, bh = 22 * usc;
+    c.colour(th.panel);
+    c.box(x, y - bh / 2 - 2 * usc, n * bw + 4 * usc, bh + 4 * usc, (bh + 4 * usc) / 2);
+    c.colour(th.line);
+    c.frame(x, y - bh / 2 - 2 * usc, n * bw + 4 * usc, bh + 4 * usc, (bh + 4 * usc) / 2);
+    for (int k = 0; k < n; k++) {
+        const float sx = x + 2 * usc + k * bw;
+        addHit(id0 + k, sx, y - bh / 2, bw, bh);
+        if (k == on) {
+            c.colour(th.accent);
+            c.box(sx, y - bh / 2, bw, bh, bh / 2);
+            c.colour(th.accentText);
+            c.textC(fonts.tabOn, labels[k], sx + bw / 2, y);
+        } else {
+            if (hover == id0 + k) {
+                c.colour(th.hover);
+                c.box(sx, y - bh / 2, bw, bh, bh / 2);
+            }
+            c.colour(hover == id0 + k ? th.text : th.muted);
+            c.textC(fonts.small, labels[k], sx + bw / 2, y);
+        }
+    }
+}
+
+// The chevron that folds the controls away (pointing up) or opens them again (pointing down), at (cx, cy).
+void BinocularEditor::controlsToggle(bn::Canvas& c, float cx, float cy) {
+    const bool shown = controlsShown();
+    addHit(hControlsToggle, cx - 11 * usc, cy - 10 * usc, 22 * usc, 20 * usc);
+    const bool hot = hover == hControlsToggle;
+    if (hot) {
+        c.colour(th.hover);
+        c.disc(cx, cy, 9 * usc);
+    }
+    c.colour(hot ? th.text : th.muted);
+    const float d = shown ? -1.0f : 1.0f;  // up or down
+    c.line(cx - 4 * usc, cy - d * 2 * usc, cx, cy + d * 2 * usc, 1.5f * usc);
+    c.line(cx, cy + d * 2 * usc, cx + 4 * usc, cy - d * 2 * usc, 1.5f * usc);
 }
 
 // The footer, the same in every dmajorsound plug-in: version, the update note (when there is a newer version), and
@@ -2047,7 +2344,7 @@ void BinocularEditor::drawFooter(bn::Canvas& c) {
 void BinocularEditor::drawStatus(bn::Canvas& c) {
     const float x = ux(16), y = uy(483 + ex);
     const int view = (int)std::floor(proc.get(bn::pView) + 0.5);
-    const bool frozen = proc.get(bn::pFreeze) >= 0.5, dark = th.dark, surround = an.channels >= 6;  // 5.1 or 7.1
+    const bool frozen = paused(), dark = th.dark, surround = an.channels >= 6;  // 5.1 or 7.1
     const int measure = (int)std::floor(proc.get(bn::pMeasure) + 0.5);
     const bool selectivity = dragId == hSelectivity || (hover == hBands && altDown);
     String s;
@@ -2077,7 +2374,9 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
                   "stereo."
                 : "Stereo: Binocular found a stereo track. On a 5.1 or 7.1 track it switches by itself.";
     else if (hv == hTheme)
-        s = dark ? "Dark mode. Click for light." : "Light mode. Click for dark.";
+        s = th.look == 2 ? "Dark room. Click for the standard look."
+            : dark       ? "Dark mode. Click for light."
+                         : "Light mode. Click for dark.";
     else if (hv == hHelp)
         s = helpOpen ? "Help: click to close it." : "Help: a short guide and the manual.";
     else if (hv == hManual)
@@ -2177,8 +2476,51 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
         s = "LFE into Lo and Ro. All the way down is off. Double-click: off.";
     else if (hv == hMeterOrder || (listOpen == 6 && hv >= hListItem0 && hv <= hListItem0 + 1))
         s = "Meter order: ITU (L R C LFE Ls Rs) or film (L C R Ls Rs LFE). Only the order on screen changes.";
-    else if (hv == hColors)
+    else if (hv == hColors || hv == hColor0 || hv == hColor0 + 1)
         s = "Colors: Colorblind-safe uses a palette that stays apart with red-green color blindness.";
+    // ---- the readings strip and the settings (2026-12-16)
+    else if (hv == hStrip0)
+        s = "Momentary: the loudness of the last 400 ms. Click for the loudness page. R starts a new measurement.";
+    else if (hv == hStrip0 + 1)
+        s = "Short-term: the loudness of the last 3 seconds. Click for the loudness page.";
+    else if (hv == hStrip0 + 2)
+        s = "Integrated: everything measured since the last reset" +
+            String(surround ? " (all of the 5.1, surrounds +1.5 dB, no LFE)" : "") +
+            ", with the EBU R128 gates. R starts a new measurement.";
+    else if (hv == hVerdict)
+        s = verdictText[0] + " Click for the loudness page, where the target is chosen.";
+    else if (hv == hPausedTag)
+        s = proc.get(bn::pFreeze) >= 0.5 ? "Paused: the meter holds its picture. Click (or P) to go on."
+                                         : "Held: the DAW has stopped, the picture stays until it plays again. "
+                                           "Change it in the settings.";
+    else if (hv == hSettings)
+        s = settingsOpen ? "Settings: click to close them." : "Settings: window size, look, colors, DAW transport.";
+    else if (hv == hSettingsClose)
+        s = "Close the settings.";
+    else if (hv == hSettingsPanel)
+        s = "Esc or the x closes the settings.";
+    else if (hv >= hSize0 && hv <= hSize0 + 2)
+        s = String(hv == hSize0       ? "Small: 510 x 390, for a laptop next to the DAW."
+                   : hv == hSize0 + 1 ? "Medium: 680 x 520, the standard size."
+                                      : "Large: 1020 x 780, readable from the mixing position.") +
+            " Dragging the corner gives any size between.";
+    else if (hv == hLook0)
+        s = "Standard: the calm look, dark or light (the moon or sun in the header).";
+    else if (hv == hLook0 + 1)
+        s = "High contrast: black or white ground, full-strength text and colors. For bright rooms and projectors.";
+    else if (hv == hLook0 + 2)
+        s = "Dark room: always dark, soft gray text, muted colors. Never glares on a darkened stage.";
+    else if (hv == hStop0)
+        s = "When the DAW stops, the meter keeps running (the bands fall back to nothing).";
+    else if (hv == hStop0 + 1)
+        s = "When the DAW stops, the meter holds its last picture until the DAW plays again.";
+    else if (hv == hPlay0)
+        s = "When the DAW starts, the loudness measurement goes on where it was.";
+    else if (hv == hPlay0 + 1)
+        s = "When the DAW starts, a new loudness measurement begins (not in Timecode mode, which replaces by "
+            "position).";
+    else if (hv == hControlsToggle)
+        s = controlsShown() ? "Hide the controls: more room for the display. Key: C." : "Show the controls. Key: C.";
     else if (hv == hMeasure || (listOpen == 2 && hv >= hListItem0 && hv <= hListItem0 + 2))
         s = "Measure: Always (everything that comes in), Playback (only while the DAW plays) or Timecode (by DAW "
             "position).";
@@ -2235,7 +2577,8 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
 
     // ---- nothing under the pointer: what the meter is doing, or what the page shows
     else if (frozen)
-        s = "Off: the display holds still. Move over it to read it, switch on to go on.";
+        s = proc.get(bn::pFreeze) >= 0.5 ? "Off: the display holds still. Move over it to read it, switch on to go on."
+                                         : "Held: the DAW has stopped. The picture stays until it plays again.";
     else if (view == 3)
         s = measure >= 2
                 ? "Timecode: only what plays is measured, by its position in the DAW. Playing a part again replaces it."
@@ -2331,6 +2674,54 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
     }
     case hHelp:
         helpOpen = !helpOpen;
+        settingsOpen = false;
+        break;
+    // ---- the settings panel (2026-12-16)
+    case hSettings:
+        settingsOpen = !settingsOpen;
+        helpOpen = false;
+        break;
+    case hSettingsClose:
+        settingsOpen = false;
+        break;
+    case hSize0:
+    case hSize0 + 1:
+    case hSize0 + 2: {
+        // the window sizes: 0.75, 1 and 1.5 times the base. 2026-12-16 (Bernd's wish: "for mixer screens and
+        // laptops"): one click instead of dragging the corner to a size that fits. Free resizing stays.
+        static const int sizes[3][2] = {{510, 390}, {680, 520}, {1020, 780}};
+        setSize(sizes[id - hSize0][0], sizes[id - hSize0][1]);
+        break;
+    }
+    case hLook0:
+    case hLook0 + 1:
+    case hLook0 + 2:
+        proc.set(bn::pLook, id - hLook0);
+        break;
+    case hColor0:
+    case hColor0 + 1:
+        proc.set(bn::pColors, id - hColor0);
+        break;
+    case hStop0:
+    case hStop0 + 1:
+        proc.set(bn::pOnStop, id - hStop0);
+        break;
+    case hPlay0:
+    case hPlay0 + 1:
+        proc.set(bn::pOnPlay, id - hPlay0);
+        break;
+    case hControlsToggle:
+        proc.set(bn::pControls, controlsShown() ? 1 : 0);
+        break;
+    case hStrip0:
+    case hStrip0 + 1:
+    case hStrip0 + 2:
+    case hVerdict:
+        proc.set(bn::pView, 3);  // the readings lead to the loudness page
+        break;
+    case hPausedTag:
+        if (proc.get(bn::pFreeze) >= 0.5)
+            proc.set(bn::pFreeze, 0);  // "Paused": switch on again ("Held" ends when the DAW plays)
         break;
     case hManual:
         bn::openWebPage(kManualUrl);
@@ -2357,12 +2748,17 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         proc.set(bn::pFreeze, proc.get(bn::pFreeze) >= 0.5 ? 0 : 1);
         break;
     case hTheme:
-        proc.set(bn::pTheme, th.dark ? 1 : 0);
+        // in the dark room the moon leads back to the standard look (the dark room is always dark)
+        if (proc.get(bn::pLook) >= 1.5)
+            proc.set(bn::pLook, 0);
+        else
+            proc.set(bn::pTheme, th.dark ? 1 : 0);
         break;
     case hResetPlugin:
-        // every setting back to its default, except theme and page
+        // every setting back to its default, except theme, look and page (2026-12-16: the look is the room's, like
+        // the theme; a reset in the dark room should not light up the screen)
         for (const auto& info : bn::kParams)
-            if (info.number != bn::pTheme && info.number != bn::pView)
+            if (info.number != bn::pTheme && info.number != bn::pView && info.number != bn::pLook)
                 proc.set(info.number, info.def);
         clear();
         refOn = false;
@@ -2544,19 +2940,57 @@ void BinocularEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
     knobSet(k, knobFraction(k) + step * (k == hBands ? 1.0 / 9 : e.mods.isShiftDown() ? 0.005 : 0.03), true);
 }
 
-// Escape closes an open list, then the help panel; every other key goes on to the host.
+// Keys. Escape closes an open list, then the help or the settings panel. Plain letters and digits:
+//   R  a new measurement (loudness reset, held lows cleared)     P  pause / go on (the power button)
+//   C  show / hide the controls     S  the settings     1 .. 4  the pages
+// Every other key, and every key with Cmd, Ctrl or Alt, goes on to the host.
+// Why these keys (2026-12-16, Bernd's wish "reset and pause by key"): one key each, the first letter of what it does.
+// Rejected: the space bar (it is the DAW's play key; Binocular must never take it) and keys with Cmd / Ctrl (those
+// are the DAW's shortcuts: save, undo). The keys only reach Binocular while its window has the keyboard focus (after a
+// click into it); then the DAW gets the rest as before.
 bool BinocularEditor::keyPressed(const juce::KeyPress& k) {
     if (k == juce::KeyPress::escapeKey) {
         if (listOpen)
             listOpen = 0;
         else if (helpOpen)
             helpOpen = false;
+        else if (settingsOpen)
+            settingsOpen = false;
         else
             return false;
         repaint();
         return true;
     }
-    return false;
+    const auto mods = k.getModifiers();
+    if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+        return false;
+    const juce::juce_wchar ch = juce::CharacterFunctions::toLowerCase(k.getTextCharacter());
+    switch (ch) {
+    case 'r':
+        an.resetLoudness = true;
+        an.clearLows = true;
+        break;
+    case 'p':
+        proc.set(bn::pFreeze, proc.get(bn::pFreeze) >= 0.5 ? 0 : 1);
+        break;
+    case 'c':
+        proc.set(bn::pControls, controlsShown() ? 1 : 0);
+        break;
+    case 's':
+        settingsOpen = !settingsOpen;
+        helpOpen = false;
+        break;
+    case '1':
+    case '2':
+    case '3':
+    case '4':
+        proc.set(bn::pView, ch - '1');
+        break;
+    default:
+        return false;
+    }
+    repaint();
+    return true;
 }
 
 // ---- the update note

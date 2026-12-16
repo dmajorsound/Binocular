@@ -85,6 +85,11 @@ public:
     std::atomic<bool> surround{false};  // the track is 5.1 or 7.1 (the host's channel layout decides)
     std::atomic<bool> sevenOne{false};  // the track is 7.1 (2026-12-16, Bernd's wish)
 
+    // The DAW has stopped and "On DAW stop: Hold the picture" holds the meter (the window shows "Held").
+    // 2026-12-16 (Bernd's wish: couple Binocular to the DAW transport): after Stop the bands and the goniometer fall
+    // back to nothing within a second, so the last picture of a passage could not be read. Held, it stays until Play.
+    std::atomic<bool> transportHold{false};
+
 private:
     template <class Real>
     void process(juce::AudioBuffer<Real>& buffer);  // processBlock for 32-bit and 64-bit audio
@@ -97,6 +102,10 @@ private:
     std::vector<double> silence;      // zeros for a channel the host does not send
     juce::CriticalSection trackLock;  // the host may set the track name on any thread
     juce::String trackName;
+
+    // the transport of the last block (audio thread only): for "On DAW play" and "On DAW stop"
+    bool wasPlaying = false;
+    bool transportSeen = false;  // the host has reported playback at least once
 
     // the FFT work of the meter (bands, offset, polarity) off the audio thread; it rests while no window is open
     struct Worker : juce::Thread {
