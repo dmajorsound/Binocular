@@ -210,7 +210,8 @@ void BinocularEditor::timerCallback() {
 }
 
 // A reading that is not a number (NaN or infinite) would be a bug in the measuring, or invalid samples from the DAW:
-// noted once per window in the error log.
+// noted once per window in the error log. Logged as a small error, not as a serious "BUG" (2026-12-14, PR 1): the
+// DAW itself can send invalid samples, and a red blinking note for something Binocular did not cause would mislead.
 void BinocularEditor::checkReadings() {
     if (readingBad)
         return;
@@ -257,6 +258,8 @@ int BinocularEditor::hitAt(juce::Point<float> p) const {
 
 // One frame: the layout for the current size, then every part of the window from back to front. Each part registers
 // its clickable areas as it draws; at the end they replace the last frame's areas.
+// Why paint is wrapped (2026-12-14, PR 1): an exception while drawing would end the DAW; now the frame is skipped
+// and the error log notes it once.
 void BinocularEditor::paint(juce::Graphics& g) {
     try {
         paintFrame(g);
@@ -1890,6 +1893,10 @@ void BinocularEditor::drawFooter(bn::Canvas& c) {
     // errors (a failed update download, unreadable project settings) only show a grey dot and "Log". Serious problems
     // (a crash, an exception) show a red dot and "1 problem"; the dot blinks slowly for 10 s when the problem is
     // found (or the window opens with it), then stays red until the menu has been opened. A click opens the menu.
+    // History (Bernd's wishes, PR 1, 2026-12-14): first right of the footer next to the dmajorsound mark, blinking
+    // for every new entry; moved here "left of the version number, not next to the logo"; then "only blink for
+    // serious problems, it must not distract while working": hence grey for small errors and a blink limited to 10 s
+    // (rejected: blinking until clicked, which keeps pulling the eye during a mix).
     float versionX = ux(16);
     if (const int count = bn::logCount(); count > 0) {
         const int severe = bn::logUnseenSevere();
@@ -2272,7 +2279,9 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         logMenu();
         break;
     case hMark:
-        // Alt-click on the mark: a test entry, to try the error log and its export (Alt-Shift-click: a serious one)
+        // Alt-click on the mark: a test entry, to try the error log and its export (Alt-Shift-click: a serious one).
+        // 2026-12-14, PR 1: without it the log and its menu could only be tried after a real error. Hidden on the
+        // mark so it is never clicked by accident.
         if (e.mods.isAltDown() && e.mods.isShiftDown())
             bn::logError(bn::LogKind::bug, "test", "a serious test entry (Alt-Shift-click on the dmajorsound mark)");
         else if (e.mods.isAltDown())
@@ -2592,6 +2601,8 @@ void BinocularEditor::logMenu() {
 
 // "Send to support": the log is saved to the desktop and shown in the Finder / Explorer, then the mail program opens
 // a mail to support@dmajorsound.com that asks to attach it. Nothing is sent until the user sends that mail.
+// Why to the desktop (2026-12-14, PR 1): the mail program needs the file attached by hand, and the desktop is where a
+// user finds it again; the file window shows it right away. Documents is the fallback when there is no desktop.
 void BinocularEditor::logSendSupport() {
     juce::File dir = juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
     if (!dir.isDirectory())

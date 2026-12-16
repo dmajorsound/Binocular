@@ -20,7 +20,12 @@ env:
 
 jobs:
   mac:
-    runs-on: macos-15-intel   # arm64 runners were often busy; Intel builds the universal binary just as well
+    # Which Mac builds Binocular (both give the same universal binary for Apple Silicon and Intel):
+    #   - before 2026-12: macos-15-intel, because the Apple Silicon runners were often busy.
+    #   - 2026-12-14, the 1.5.0 release build (Bernd's choice, PR 3): GitHub found no Intel Mac twice ("not acquired by
+    #     Runner"), so the build moved to macos-15 (Apple Silicon), GitHub's main Mac type. Rejected: more re-runs on
+    #     Intel (no fix, only waiting). If Apple Silicon runners are busy too, re-run later; nothing in the code changes.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: JUCE

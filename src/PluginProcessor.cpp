@@ -38,7 +38,8 @@ BinocularProcessor::BinocularProcessor()
         params[info.number] = p;
     }
 
-    // the error log: once per DAW session; also finds sessions that ended in a crash
+    // the error log: once per DAW session; also finds sessions that ended in a crash (2026-12-14, PR 1: started here
+    // and not in the window, so a crash is found even if the Binocular window is never opened)
     bn::logStart(juce::PluginHostType().getHostDescription());
 
     analyzer.displays = 0;  // the editor counts itself in
@@ -244,6 +245,8 @@ void BinocularProcessor::setStateInformation(const void* data, int size) {
     if (is.readInt() != 0x31565352) {
         if (size > 0)
             bn::logError(bn::LogKind::error, "project",
+                         // 2026-12-14, PR 1: before, unreadable project data was skipped silently, and nobody could
+                         // tell why a project opened with default settings
                          "the settings saved in the project were not recognised (" + std::to_string(size) +
                              " bytes); Binocular kept its current settings");
         return;

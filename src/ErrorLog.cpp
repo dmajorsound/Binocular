@@ -35,6 +35,8 @@ namespace bn {
 const char* const kSupportAddress = "support@dmajorsound.com";
 
 // the log keeps the newest entries only: when it grows past kMaxEntries it is cut back to kKeepEntries
+// (2026-12-14, PR 1: a log that grows without end would never be cleared by most users; 300 lines are a few dozen KB
+// and still cover weeks of real problems)
 static constexpr int kMaxEntries = 300, kKeepEntries = 200;
 // one session writes at most this many entries (a fault that repeats every frame must not fill the disk)
 static constexpr int kMaxPerSession = 100;
@@ -152,11 +154,14 @@ void logError(LogKind kind, const std::string& where, const std::string& what) {
     const std::string text = clean(what);
     std::lock_guard<std::mutex> l(g_mu);
     // every entry a little later than all before it and than the "seen" mark, so a new one always counts as new
+    // (2026-12-14, found by the self-test in PR 1: two entries in the same millisecond as the "seen" mark were not
+    // counted as new, and the footer did not show them)
     juce::int64 ms = juce::jmax(juce::Time::currentTimeMillis(), g_seenMs + 1);
     for (const auto& e : g_entries)
         ms = juce::jmax(ms, e.ms + 1);
     const juce::Time now(ms);
-    // the same message again within 10 s: once is enough
+    // the same message again within 10 s: once is enough (a fault that repeats every block or frame would otherwise
+    // push every other entry out of the log)
     if (text == g_lastWhat && now.toMilliseconds() - g_lastWhatMs < 10000)
         return;
     if (g_written >= kMaxPerSession)
@@ -173,6 +178,8 @@ void logError(LogKind kind, const std::string& where, const std::string& what) {
 // ---------------------------------------------------------------------------------------------------------------------
 //  Entries from the audio thread: a bit is set there, the text is written here
 // ---------------------------------------------------------------------------------------------------------------------
+// Why only a bit (2026-12-14, PR 1): the audio thread must never wait for a lock or a file, or the DAW's audio drops
+// out. Rejected: writing from the audio thread, or a lock-free text queue (more code than this one case needs).
 void logFromAudioThread(int code) {
     g_audioFlags.fetch_or(code, std::memory_order_relaxed);
 }
@@ -208,7 +215,8 @@ int logUnseen() {
     return n;
 }
 
-// a crash or an exception (written as "BUG" by logException and the audio / drawing guards)
+// a crash or an exception (written as "BUG" by logException and the audio / drawing guards).
+// Found by the kind written in the line, so entries written by an older or another Binocular count the same way.
 static bool severe(const std::string& line) {
     return line.find("  CRASH  ") != std::string::npos || line.find("  BUG  ") != std::string::npos;
 }
@@ -384,6 +392,9 @@ static std::string mailEscape(const std::string& s) {
     return out;
 }
 
+// Why the mail holds no log entries (2026-12-14, PR 1): some mail programs cut mailto links at about 2000 characters,
+// and Windows limits the length of what can be opened. The file is attached instead; the mail only says what it is
+// and leaves room for "what I was doing". Rejected: the whole log in the mail text (cut off or not opening at all).
 std::string logMailLink(const std::string& fileName, const std::string& format, const std::string& host) {
     const std::string subject = std::string("Binocular ") + JucePlugin_VersionString + " error log";
     std::string body = "Hello dmajorsound support,\n\n"
