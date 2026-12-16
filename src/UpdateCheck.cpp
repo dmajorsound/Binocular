@@ -136,8 +136,8 @@ static std::string pickAsset(const std::string& js) {
 //  The check
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Asks for the newest release (4 s timeout per source, see kSources). Only a release on github.com that is newer than this
-// build counts.
+// Asks for the newest release (4 s timeout per source, see kSources). Only a release on github.com that is newer than
+// this build counts.
 void updateCheckStart() {
     if (g_started.exchange(true))
         return;  // once per host session
@@ -243,6 +243,8 @@ void setUpdateFolder(const std::string& folder, bool remember) {
 // ---------------------------------------------------------------------------------------------------------------------
 // the download failed: remember why, for the footer
 static void fail(int code, const std::string& why) {
+    // into the error log as a small error (2026-12-14, PR 1): it shows in the footer anyway, but support needs the
+    // reason when a user reports that updates never arrive
     logError(LogKind::error, "update", "the download of the new version failed: " + why);
     std::lock_guard<std::mutex> l(g_mu);
     g_dl = 3;

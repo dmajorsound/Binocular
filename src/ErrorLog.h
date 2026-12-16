@@ -15,6 +15,20 @@
 //      (the home folder is written as ~).
 //
 //  logError may be called from any thread except the audio thread; the audio thread uses logFromAudioThread.
+//
+//  Why and how (decisions, newest last):
+//    - 2026-12-14, Bernd's wish ("app errors, crashes or bugs: a log that blinks and can be exported, send to
+//      support@dmajorsound.com"), PR 1: so that a user can hand support something concrete instead of "it crashed".
+//    - "Send to support" opens a prepared mail; the user presses Send. Rejected: sending automatically (an SMTP or web
+//      upload). A plug-in that sends data out of a studio on its own puts professionals off and touches data
+//      protection; it would also need a server. Bernd confirmed the reading in PR 1.
+//    - Crashes are found afterwards through the "running" note. Rejected: a crash handler (signal handler,
+//      juce::SystemStats::setApplicationCrashHandler). Inside a DAW it would replace the host's own crash handler.
+//      Known side effect: a DAW that quits hard without unloading its plug-ins can show up once as a crash, hence the
+//      wording "crashed or was force-quit".
+//    - Plain text file, one line per entry: support can read it in any editor, and several DAWs (processes) can share
+//      it. Rejected: a database or JSON (overkill, not readable without tools).
+//    - No personal data (2026-12-14, PR 1): the home folder becomes ~, no user or computer name.
 // =====================================================================================================================
 
 #pragma once
@@ -50,7 +64,9 @@ void logPoll();
 // entries in the log, and those not yet seen (newer than the last logMarkSeen)
 int logCount();
 int logUnseen();
-// of those, the serious ones (crashes and exceptions): only these make the footer note blink
+// of those, the serious ones (crashes and exceptions): only these make the footer note blink.
+// 2026-12-14, Bernd's wish in PR 1: "only blink for serious problems, it must not distract while working". Small
+// errors (a failed update download) are logged quietly.
 int logUnseenSevere();
 void logMarkSeen();
 
