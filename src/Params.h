@@ -46,8 +46,10 @@ enum Param {
     pLoudZoom,    // loudness scale zoom
     pShowGraph,   // loudness page: show the history graph
     pShowMeters,  // loudness page: show the meters
-    pShowSpec,    // loudness page: show the spec check (target against measured), 2026-12-16
-    pWholeMix     // loudness history: the chosen span or the whole mix, 2026-12-16
+    // 2026-12-16: 25 .. 28 are kept free for the window rework done at the same time (look, controls, DAW stop and
+    // play), so both changes can go in without one renumbering the other's saved values
+    pShowSpec = 29,  // loudness page: show the spec check (target against measured)
+    pWholeMix = 30   // loudness history: the chosen span or the whole mix
 };
 
 // a table: one parameter per row, the columns lined up (clang-format leaves it alone)
@@ -55,7 +57,8 @@ enum Param {
 // 2026-12-16 (Bernd's wish for target profiles with a pass/fail light and a history over the whole mix):
 //   - Loudness target: "EBU R128 s1 (ads)" added at the end, the range grows from 0..9 to 0..10. Saved projects keep
 //     their target (the state stores the value itself, not the 0..1 position); as in 1.3, when targets were added.
-//   - Loudness spec check (s25) and History view (s26) added at the end. "Whole mix" as an eighth history span was
+//   - Loudness spec check (s29) and History view (s30) added at the end (25 .. 28 see the enum). "Whole mix" as an
+//   eighth history span was
 //     rejected: the span also sets how the analyzer builds its 360 steps, and changing the span range would move
 //     automation saved with earlier versions.
 // clang-format off
