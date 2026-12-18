@@ -55,7 +55,8 @@ enum Param {
 // a table: one parameter per row, the columns lined up (clang-format leaves it alone)
 //
 // 2026-12-16 (Bernd's wish for target profiles with a pass/fail light and a history over the whole mix):
-//   - Loudness target: "EBU R128 s1 (ads)" added at the end, the range grows from 0..9 to 0..10. Saved projects keep
+//   - Loudness target: "EBU R128 s1 (ads)" added at the end, the range grows from 0..9 to 0..10; on 2026-12-18 the
+//     two cinema targets (Leq(m)) followed, 0..12. Saved projects keep
 //     their target (the state stores the value itself, not the 0..1 position); as in 1.3, when targets were added.
 //   - Loudness spec check (s29) and History view (s30) added at the end (25 .. 28 see the enum). "Whole mix" as an
 //   eighth history span was
@@ -72,7 +73,7 @@ inline constexpr ParamInfo kParams[] = {
     { pTheme,        "Theme",                   0,    1,    1,    0,    "Dark|Light" },
     { pView,         "View",                    0,    3,    1,    0,    "Correlation|Mono loss|Goniometer|Loudness" },
     { pRange,        "Range",                   0,    2,    1,    1,    "24 dB|48 dB|96 dB" },
-    { pTarget,       "Loudness target",         0,    10,   1,    0,    "EBU R128|Netflix|Spotify|YouTube|Apple Music|Tidal|Amazon Prime Video|ATSC A/85|ARIB TR-B32|OP-59|EBU R128 s1 (ads)" },
+    { pTarget,       "Loudness target",         0,    12,   1,    0,    "EBU R128|Netflix|Spotify|YouTube|Apple Music|Tidal|Amazon Prime Video|ATSC A/85|ARIB TR-B32|OP-59|EBU R128 s1 (ads)|Cinema trailer (TASA)|Cinema ad (SAWA)" },
     { pMeasure,      "Measure",                 0,    2,    1,    1,    "Always|Playback|Timecode" },
     { pSpan,         "History span",            0,    6,    1,    1,    "1 min|5 min|15 min|30 min|1 h|2 h|5 h" },
     { pPair,         "5.1 compare",             0,    2,    1,    2,    "Front|Surround|Downmix" },  // no longer used, kept so saved projects load

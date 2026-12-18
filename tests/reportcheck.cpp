@@ -10,9 +10,16 @@
 //    60 .. 63 s       -8 dBFS    a loud passage: about 12 LU over the integrated loudness -> one "loud moment"
 //    90.0 .. 90.2 s   -0.5 dBFS  a short peak over -1 dBTP -> one "true peak over"
 //
+//  Leq(m) (2026-12-18, Bernd's wish for Leq(m) for cinema trailers):
+//    - the M-weighting against every row of ISO 21727 Table 1 and its tolerance, at 44.1, 48 and 96 kHz (a sine
+//      through the whole chain: upsampler, filter, square)
+//    - the scale: a 2 kHz sine (M = 0 dB) at -20 dBFS on L and R reads 88.0 dB (85 for the reference level of each
+//      channel, +3 for two channels); the same sine on one 5.1 surround alone reads 82.0 dB (surrounds count -3 dB)
+//    - the cinema spec rows judge Leq(m), not LUFS
+//
 //  Build and run (from the repository folder):
 //    c++ -O2 -std=c++17 -DWDL_FFT_REALSIZE=8 -Isrc -Ithird_party/wdl tests/reportcheck.cpp src/Analyzer.cpp
-//        src/SpecCheck.cpp src/Report.cpp third_party/wdl/fft.c -o reportcheck
+//        src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp third_party/wdl/fft.c -o reportcheck
 //    ./reportcheck [folder for the files]
 // =====================================================================================================================
 
@@ -138,6 +145,95 @@ int main(int argc, char** argv) {
     // the same mix judged against Netflix (dialog-gated, no dialog in a sine) and R128 s1, for a look
     std::ofstream(dir + "/report-netflix.pdf", std::ios::binary) << bn::reportPdf(a, bn::kTargets[1], info);
     std::ofstream(dir + "/report-s1.pdf", std::ios::binary) << bn::reportPdf(a, bn::kTargets[10], info);
+
+    // ---- Leq(m): the M-weighting against ISO 21727 Table 1 (frequency, gain dB, tolerance dB)
+    {
+        static const double table[21][3] = {
+            {31.5, -35.5, 2.0}, {63, -29.5, 1.4},   {100, -25.4, 1.0},   {200, -19.4, 0.85},   {400, -13.4, 0.7},
+            {800, -7.5, 0.55},  {1000, -5.6, 0.5},  {2000, 0.0, 0.5},    {3150, 3.4, 0.5},     {4000, 4.9, 0.5},
+            {5000, 6.1, 0.5},   {6300, 6.6, 0.0},   {7100, 6.4, 0.2},    {8000, 5.8, 0.4},     {9000, 4.5, 0.6},
+            {10000, 2.5, 0.8},  {12500, -5.6, 1.2}, {14000, -10.9, 1.4}, {16000, -17.3, 1.65}, {20000, -27.8, 2.0},
+            {31500, -48.3, 2.8}};
+        for (double rate : {44100.0, 48000.0, 96000.0}) {
+            bn::LeqM m;
+            m.prepare(rate, 2, true);
+            double worst = 0, worstHz = 0;
+            bool inside = true;
+            for (const auto& row : table) {
+                if (row[0] >= rate / 2)
+                    continue;
+                m.reset();
+                double sum = 0, x[2] = {0, 0};
+                long n = 0;
+                for (long i = 0; i < (long)(rate * 1.5); i++) {
+                    x[0] = std::sin(2 * M_PI * row[0] * i / rate);
+                    const double p = m.process(x);
+                    if (i > rate / 2) {
+                        sum += p;
+                        n++;
+                    }
+                }
+                const double err = 10 * std::log10(sum / n / 0.5) - row[1];
+                // 6.3 kHz has no tolerance in the table (it is where the curve is defined to peak): 0.05 dB of
+                // rounding is allowed there
+                if (std::fabs(err) > row[2] + 0.05)
+                    inside = false;
+                if (std::fabs(err) > std::fabs(worst)) {
+                    worst = err;
+                    worstHz = row[0];
+                }
+            }
+            char b[160];
+            std::snprintf(b, sizeof b, "M-weighting at %.1f kHz inside ISO 21727 Table 1 (worst %+.2f dB at %.0f Hz)",
+                          rate / 1000, worst, worstHz);
+            check(inside, b);
+        }
+    }
+
+    // ---- Leq(m) through the analyzer: the scale and the channel weights
+    {
+        auto leqOf = [&](bool surround, int channel, double hz) {
+            bn::Settings s2;
+            s2.measure = 0;
+            s2.surround = surround;
+            bn::Analyzer an;
+            an.prepare(sr, s2);
+            bn::Transport t2;
+            t2.playing = true;
+            const int nch = surround ? 6 : 2;
+            std::vector<std::vector<float>> buf((size_t)nch, std::vector<float>(bs, 0.0f));
+            std::vector<const float*> chp((size_t)nch);
+            for (int c = 0; c < nch; c++)
+                chp[(size_t)c] = buf[(size_t)c].data();
+            for (long p = 0; p < (long)(10 * sr); p += bs) {
+                for (int i = 0; i < bs; i++) {
+                    const float v = (float)(0.1 * std::sin(2 * M_PI * hz * (p + i) / sr));  // -20 dBFS
+                    for (int c = 0; c < nch; c++)
+                        buf[(size_t)c][(size_t)i] = (channel < 0 || c == channel) ? v : 0.0f;
+                }
+                an.process(chp.data(), bs, s2, t2);
+            }
+            an.process(chp.data(), bs, s2, t2);
+            return an.leqm;
+        };
+        const double both = leqOf(false, -1, 2000), ls = leqOf(true, 4, 2000), c1k = leqOf(true, 2, 1000);
+        char b[120];
+        std::snprintf(b, sizeof b, "Leq(m): 2 kHz at -20 dBFS on L and R reads %.2f dB (want 88.0)", both);
+        check(std::fabs(both - 88.01) < 0.15, b);
+        std::snprintf(b, sizeof b, "Leq(m): 2 kHz at -20 dBFS on Ls alone reads %.2f dB (want 82.0)", ls);
+        check(std::fabs(ls - 82.0) < 0.15, b);
+        std::snprintf(b, sizeof b, "Leq(m): 1 kHz at -20 dBFS on C alone reads %.2f dB (want 79.4: M is -5.6 dB)", c1k);
+        check(std::fabs(c1k - 79.41) < 0.15, b);
+    }
+
+    // ---- the cinema targets: judged on Leq(m)
+    {
+        const bn::SpecResult tasa = bn::checkSpec(a, bn::kTargets[11]);
+        check(!tasa.rows.empty() && tasa.rows[0].label == "Leq(m)", "TASA: the first row is Leq(m)");
+        check(tasa.rows.size() > 1 && tasa.rows[1].light == bn::Light::none, "TASA: integrated LUFS shown, not judged");
+        std::printf("      the test mix: Leq(m) %.1f dB (TASA %s)\n", a.leqm, bn::lightName(tasa.rows[0].light));
+        std::ofstream(dir + "/report-tasa.pdf", std::ios::binary) << bn::reportPdf(a, bn::kTargets[11], info);
+    }
 
     std::printf("\n%s: %d failure(s)\n", failures ? "FAILED" : "passed", failures);
     return failures ? 1 : 0;

@@ -138,6 +138,7 @@ void BinocularEditor::drawWholeMix(bn::Canvas& c, float x, float y, float w, flo
     };
     const float y1 = y + h;
     addHit(hHistory, x, y, w, h);
+    const double colourTol = tg.leqMax != 0 ? 99.0 : tg.tol;  // cinema: no LUFS target, see drawLoudness (2026-12-18)
 
     if (wmCols.empty()) {
         c.colour(th.dim);
@@ -158,7 +159,7 @@ void BinocularEditor::drawWholeMix(bn::Canvas& c, float x, float y, float w, flo
             continue;
         const float yp = k > 0 && colY(k - 1) >= 0 ? (yk + colY(k - 1)) / 2 : yk;
         const float yn = k < N - 1 && colY(k + 1) >= 0 ? (yk + colY(k + 1)) / 2 : yk;
-        const juce::uint32 col = th.loudness(wmCols[(size_t)k].lufs, tg.lufs, tg.tol);
+        const juce::uint32 col = th.loudness(wmCols[(size_t)k].lufs, tg.lufs, colourTol);
         const float x0 = x + k * cw, xm = x0 + cw / 2, x1 = x0 + cw;
         const float x2 = k < N - 1 ? x1 + juce::jmax(c.hair, 0.3f * cw) : x1;  // a pixel over the next: no seams
         c.colour(bn::Theme::mix(th.panel, col, th.dark ? 0.32 : 0.30));
@@ -206,7 +207,7 @@ void BinocularEditor::drawWholeMix(bn::Canvas& c, float x, float y, float w, flo
         const bool has = L > -70;
         const String val = has ? String(bn::fixed1(L)) + " LUFS" : String("--");
         if (has && L > lo && L < hi) {
-            c.colour(th.loudness(L, tg.lufs, tg.tol));
+            c.colour(th.loudness(L, tg.lufs, colourTol));
             c.disc(xm, map(L), 3 * u);
         }
         const float bw = juce::jmax(bn::Canvas::width(fonts.valueTiny, val), bn::Canvas::width(fonts.tiny, when)) +

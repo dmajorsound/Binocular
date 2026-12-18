@@ -104,7 +104,7 @@ std::string reportCsv(const Analyzer& an, const Target& tg, const ReportInfo& in
     std::ostringstream o;
     o << "Mix,Date,Binocular,Format,Target,Measure,Start,End,Measured time,Integrated (LUFS),Dialog-gated (LUFS),"
          "Dialog share (%),Loudness range (LU),True peak max (dBTP),Max momentary (LUFS),Max short-term (LUFS),"
-         "Result,Outliers\r\n";
+         "Result,Outliers,Leq(m) (dB)\r\n";  // Leq(m) added last on 2026-12-18, so older sheets keep their columns
     char share[16];
     std::snprintf(share, sizeof share, "%d", (int)std::floor(an.dialogShare * 100 + 0.5));
     o << csvField(info.mixName) << ',' << csvField(info.dateTime) << ',' << csvField(info.version) << ','
@@ -114,7 +114,8 @@ std::string reportCsv(const Analyzer& an, const Target& tg, const ReportInfo& in
       << valueOrEmpty(an.integrated) << ',' << valueOrEmpty(an.dialog) << ',' << (an.measuredSlots > 0 ? share : "")
       << ',' << (an.range >= 0 ? fixed1(an.range) : "") << ','
       << (an.truePeakMax > 0 ? fixed1(toDb(an.truePeakMax)) : "") << ',' << valueOrEmpty(an.momentaryMax) << ','
-      << valueOrEmpty(an.shortTermMax) << ',' << lightName(spec.overall) << ',' << outliers << "\r\n";
+      << valueOrEmpty(an.shortTermMax) << ',' << lightName(spec.overall) << ',' << outliers << ','
+      << (an.leqm > -100 ? fixed1(an.leqm) : "") << "\r\n";
     return o.str();
 }
 
@@ -122,13 +123,13 @@ std::string reportCsv(const Analyzer& an, const Target& tg, const ReportInfo& in
 // window at the end of the second), the highest true peak in the second, and whether dialog was heard in most of it.
 std::string timelineCsv(const Analyzer& an, const ReportInfo& info) {
     std::ostringstream o;
-    o << "Time,Momentary (LUFS),Short-term (LUFS),True peak (dBTP),Dialog\r\n";
+    o << "Time,Momentary (LUFS),Short-term (LUFS),True peak (dBTP),Dialog,Leq(m) (dB)\r\n";
     if (an.lastSlot < an.firstSlot)
         return o.str();
     const long long first = std::max(an.firstSlot, an.lastSlot - Analyzer::kSlots + 1);
     const long long start = (long long)std::floor(first / 10.0) * 10;  // whole seconds
     for (long long s0 = start; s0 <= an.lastSlot; s0 += 10) {
-        double sum = 0, cnt = 0, st = 0, tp = 0;
+        double sum = 0, cnt = 0, st = 0, tp = 0, leq = 0;
         int used = 0, dialog = 0;
         for (long long s = s0; s < s0 + 10; s++) {
             const auto r = an.slotAt(s);
@@ -143,12 +144,14 @@ std::string timelineCsv(const Analyzer& an, const ReportInfo& info) {
             if (r.shortTerm > 0)
                 st = r.shortTerm;
             tp = std::max(tp, r.truePeak);
+            leq += r.leqm;  // Leq(m) of the second: the mean of its slots
         }
         if (used == 0)
             continue;
         o << slotTime(s0, info.measureMode, info.fps, info.startHour) << ','
           << valueOrEmpty(cnt > 0 ? toLufs(sum / cnt) : -200) << ',' << valueOrEmpty(toLufs(st)) << ','
-          << (tp > 0 ? fixed1(toDb(tp)) : "") << ',' << (dialog * 2 > used ? 1 : 0) << "\r\n";
+          << (tp > 0 ? fixed1(toDb(tp)) : "") << ',' << (dialog * 2 > used ? 1 : 0) << ','
+          << (leq > 0 ? fixed1(LeqM::toDb(leq / used)) : "") << "\r\n";
     }
     return o.str();
 }
@@ -427,7 +430,8 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
         pg->text(cx[2], by, 9.5, true, r.got == "--" ? dim : text, r.got);
         pg->text(cx[3], by, 9.5, false, muted, r.diff);
         const double ny =
-            pg->wrapped(cx[4], by, R - cx[4], 8.5, muted, std::string(lightName(r.light)) + ": " + r.note, 11);
+            pg->wrapped(cx[4], by, R - cx[4], 8.5, muted,
+                        r.light == Light::none ? r.note : std::string(lightName(r.light)) + ": " + r.note, 11);
         y = std::max(by + 8, ny - 3);
         pg->line(L, y, R, y, 0.4, grid);
     }
@@ -451,14 +455,17 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
             {"Max momentary", v(an.momentaryMax, "LUFS")},
             {"Max short-term", v(an.shortTermMax, "LUFS")},
             {"Measured", duration(an.measuredSlots) + " (" + measureName(info.measureMode) + ")"},
+            // Leq(m) after ISO 21727 (2026-12-18), on every report: a cinema delivery may ask for it next to LUFS
+            {"Leq(m)", an.leqm > -100 ? fixed1(an.leqm) + " dB" : std::string("--")},
         };
-        // two columns of four
+        // two columns
+        const size_t half = (vals.size() + 1) / 2;
         for (size_t k = 0; k < vals.size(); k++) {
-            const double x = k < 4 ? L : L + W / 2, ry = y + 15 + (double)(k % 4) * 16;
+            const double x = k < half ? L : L + W / 2, ry = y + 15 + (double)(k % half) * 16;
             pg->text(x, ry, 9.5, false, muted, vals[k].first);
             pg->text(x + 100, ry, 9.5, true, vals[k].second == "--" ? dim : text, vals[k].second);
         }
-        y += 15 + 4 * 16;
+        y += 15 + (double)half * 16;
         if (tc && has) {
             pg->text(L, y, 9.5, false, muted, "Timecode");
             pg->text(L + 100, y, 9.5, true, text,
@@ -489,7 +496,8 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
             legend(0xE5603A, "Short-term over max", true);
         legend(red, "True peak over", true);
         legend(text, "Integrated", false);
-        legend(green, "Target", false);
+        if (tg.leqMax == 0)  // cinema has no LUFS target line (2026-12-18)
+            legend(green, "Target", false);
     }
     const double gx0 = L + 28, gx1 = R, gy0 = y + 18, gy1 = gy0 + 170, gw = gx1 - gx0, gh = gy1 - gy0;
     long long first = 0, last = -1;
@@ -504,8 +512,12 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
     auto map = [&](double v) {
         return gy1 - gh * std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
     };
-    pg->rect(gx0, map(tg.lufs + tg.tol), gw, std::max(0.6, map(tg.lufs - tg.tol) - map(tg.lufs + tg.tol)),
-             mixColour(0xFFFFFF, green, 0.14));
+    // cinema (2026-12-18): Leq(m) decides, so no LUFS target band or line and every moment in green, as in the window
+    const bool cinema = tg.leqMax != 0;
+    const double tol = cinema ? 99.0 : tg.tol;
+    if (!cinema)
+        pg->rect(gx0, map(tg.lufs + tg.tol), gw, std::max(0.6, map(tg.lufs - tg.tol) - map(tg.lufs + tg.tol)),
+                 mixColour(0xFFFFFF, green, 0.14));
     for (double v = std::ceil(lo / 5) * 5; v <= hi; v += 5) {
         pg->line(gx0, map(v), gx1, map(v), 0.4, grid);
         pg->textRight(gx0 - 5, map(v) + 2.5, 7, false, dim, std::to_string((int)v));
@@ -518,7 +530,7 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
             if (v <= -70)
                 continue;
             const double d = v - tg.lufs;
-            const Rgb c = d > tg.tol + 2 ? red : d > tg.tol ? amber : d < -(tg.tol + 6) ? blue : green;
+            const Rgb c = d > tol + 2 ? red : d > tol ? amber : d < -(tol + 6) ? blue : green;
             const double x0 = gx0 + k * cw, yv = map(v);
             pg->rect(x0, yv, cw + 0.3, gy1 - yv, mixColour(0xFFFFFF, c, 0.22));
             // the line from the middle of the column before (a gap starts a new line)
@@ -526,7 +538,8 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
             const double xp = joined ? x0 - cw / 2 : x0, yp = joined ? map(cols[k - 1].lufs) : yv;
             pg->line(xp, yp, x0 + cw / 2, yv, 1.0, c);
         }
-        pg->line(gx0, map(tg.lufs), gx1, map(tg.lufs), 1, green);  // the target over the fill
+        if (!cinema)
+            pg->line(gx0, map(tg.lufs), gx1, map(tg.lufs), 1, green);  // the target over the fill
         if (an.integrated > lo && an.integrated < hi)
             pg->line(gx0, map(an.integrated), gx1, map(an.integrated), 0.6, text);
         // the markers above the graph, at the start of each outlier
@@ -543,7 +556,8 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
         pg->text(gx0 + gw / 2 - textWidth(mid, 7, false) / 2, gy1 + 11, 7, false, dim, mid);
         pg->textRight(gx1, gy1 + 11, 7, false, dim, slotTime(last + 1, info.measureMode, info.fps, info.startHour));
     } else {
-        pg->line(gx0, map(tg.lufs), gx1, map(tg.lufs), 1, green);
+        if (!cinema)
+            pg->line(gx0, map(tg.lufs), gx1, map(tg.lufs), 1, green);
         pg->text(gx0 + 10, gy0 + gh / 2, 9, false, dim, "Nothing measured yet.");
     }
     pg->frame(gx0, gy0, gw, gh, 0.5, line);

@@ -26,6 +26,7 @@
 #include <cmath>
 #include <mutex>
 #include <vector>
+#include "LeqM.h"
 
 namespace bn {
 
@@ -42,6 +43,7 @@ struct Settings {
     int span = 1;         // history: 0..6 = 1, 5, 15, 30 min, 1, 2, 5 h
     double dmxCentre = 0.70710678, dmxSurround = 0.70710678, dmxLfe = 0;  // downmix gains (linear)
     bool surround = false;  // the track is 5.1: channels come as L, R, C, LFE, Ls, Rs
+    bool leqLfe = true;     // Leq(m): the LFE counts (ISO 21727 Table 2), 2026-12-18
     int pair = 0;           // 5.1: what the band pages compare: 0 front (L / R), 1 surround (Ls / Rs), 2 the stereo
                             // downmix (Lo / Ro with the gains above). The plug-in always uses 2 (5.1 as a whole);
                             // 0 and 1 stay for the tests.
@@ -145,10 +147,17 @@ public:
         double shortTerm = 0;  // energy of the 3 s window ending in this slot (0: not a full window yet)
         double truePeak = 0;   // the highest true peak in this slot, linear
         bool dialog = false;   // the detector heard dialog
+        double leqm = 0;       // M-weighted power of this slot (Leq(m), 2026-12-18)
     };
 
     SlotReading slotAt(long long slot) const;  // one slot of the timeline (slot: as Settings::measure counts them)
     long long firstSlot = 0, lastSlot = -1;    // the measured slots; lastSlot < firstSlot: nothing measured yet
+
+    // Leq(m) after ISO 21727 over the whole measurement (dB, -200: none), for cinema trailers and ads (2026-12-18,
+    // Bernd's wish). It counts every measured slot, silence included: ISO 21727 averages the whole programme without a
+    // gate. Measured on the same 100 ms slots as the loudness, so in Timecode mode a part played again replaces its
+    // old values here too. See LeqM.h.
+    double leqm = -200;
 
 private:
     // ---- correlation: setup and the FFT work
@@ -165,15 +174,15 @@ private:
     void totalValues(int hold, double dt, bool clear);  // the full-signal readings (audio side, cheap)
 
     // ---- loudness
-    void loudnessFilters();                                                      // K-weighting and true peak filters
-    void loudnessReset();                                                        // a new, empty measurement
-    void histogram(double e, double* counts, double* energies, double sign);     // add (+1) or remove (-1) a block
-    void store(long long slot, double em, double es, bool isDialog, double tp);  // one finished 100 ms slot
-    void addToHistory(double e, int span);                                       // one slot into the history graph
-    void rebuildHistory(int span);                                               // the graph again, for a new span
-    void finishSlot(int span);                                                   // close the running slot
-    void loudnessValues();                                                       // integrated, range, dialog
-    bool detectSpeech();                                                         // is the last slot dialog?
+    void loudnessFilters();                                                   // K-weighting and true peak filters
+    void loudnessReset();                                                     // a new, empty measurement
+    void histogram(double e, double* counts, double* energies, double sign);  // add (+1) or remove (-1) a block
+    void store(long long slot, double em, double es, bool isDialog, double tp, double leq);  // one finished 100 ms slot
+    void addToHistory(double e, int span);  // one slot into the history graph
+    void rebuildHistory(int span);          // the graph again, for a new span
+    void finishSlot(int span);              // close the running slot
+    void loudnessValues();                  // integrated, range, dialog
+    bool detectSpeech();                    // is the last slot dialog?
 
     // correlation engine
     int fftLong = 16384, hopLong = 1024, fftShort = 4096, hopShort = 512;
@@ -215,6 +224,11 @@ private:
     int tpWrite = 0;
     std::vector<double> slotMom, slotShort;  // per slot of the timeline
     std::vector<char> slotUsed, slotDialog;
+    std::vector<double> slotLeq;          // M-weighted power per slot (Leq(m)), 2026-12-18
+    double slotLeqSum = 0, leqTotal = 0;  // the slot being filled; the sum over all measured slots
+    long long leqSlots = 0;
+    LeqM leqMeter;
+    bool leqLfeNow = true;
     std::vector<float> slotPeak;  // true peak per slot, linear (2026-12-16: for the outlier markers and the report)
     double slotPeakAcc = 0;       // the true peak of the slot being filled
     std::array<double, kHistBins> dlgCount{}, dlgEnergy{};

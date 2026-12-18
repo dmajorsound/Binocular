@@ -24,10 +24,11 @@ struct Target {
     bool film;         // a film / series spec: a wider loudness range is normal
     double maxShort;   // the highest short-term loudness allowed (LUFS); 0: the spec sets none
     bool shortForm;    // short-form (ads, promos, trailers): the loudness range does not apply
+    double leqMax;     // cinema: the highest Leq(m) allowed (dB, ISO 21727); 0: not a cinema spec, judged in LUFS
     const char* note;  // the values in one line, for the status line ("\xc2\xb1" is "±", "\xc2\xb7" is "·")
 };
 
-inline constexpr int kNumTargets = 11;
+inline constexpr int kNumTargets = 13;
 
 // a table: one target per row (clang-format leaves it alone)
 //
@@ -36,27 +37,35 @@ inline constexpr int kNumTargets = 11;
 // short-form the loudness range does not apply. The tolerance is the ±0.2 LU that s1 allows for file-based QC (the
 // R128 row keeps its ±0.5, it was not changed). A "Cinema" row was not added: cinema measures in Leq(m), not LUFS,
 // and there is no LUFS value for it that would not be made up (see the thread of 2026-12-16).
-// 2026-12-18: Bernd decided to leave the cinema profile out for now (no LUFS spec for cinema; trailers are measured
-// in Leq(m), TASA 85 dB). A Leq(m) measurement after ISO 21727 would be a separate step.
+// 2026-12-18: Bernd first decided to leave the cinema profile out (no LUFS spec for cinema), then asked the same day
+// for a Leq(m) metering method for cinema trailers. So cinema came back as two targets judged on Leq(m) (LeqM.h), not
+// on LUFS:
+//   - Cinema trailer (TASA): at most 85 dB Leq(m), the limit of the Trailer Audio Standards Association
+//   - Cinema ad (SAWA): at most 82 dB Leq(m), as two practice sources give it (DCP-Maker, Knut Erik Evensen); the
+//     text of ISO 21727 itself states no limit for ads, so the status line says "SAWA practice"
+// Their LUFS value (-23) only places the graph's scale; nothing is judged on it. The true peak "limit" of 0 dBTP is
+// not a cinema rule either: TASA sets none, so it only marks peaks over full scale (inter-sample clipping).
 // clang-format off
 inline constexpr Target kTargets[kNumTargets] = {
-    { "EBU R128",           -23, 0.5, -1, false, false, false, 0, false, "-23 LUFS \xc2\xb1" "0.5 LU  \xc2\xb7  true peak -1 dBTP" },
-    { "Netflix",            -27, 2,   -2, true,  false, true,  0, false, "-27 LKFS dialog-gated \xc2\xb1" "2 LU  \xc2\xb7  true peak -2 dBTP" },
-    { "Spotify",            -14, 1,   -1, false, true,  false, 0, false, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "YouTube",            -14, 1,   -1, false, true,  false, 0, false, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "Apple Music",        -16, 1,   -1, false, true,  false, 0, false, "Plays at -16 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "Tidal",              -14, 1,   -1, false, true,  false, 0, false, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "Amazon Prime Video", -24, 2,   -2, true,  false, true,  0, false, "-24 LKFS dialog-gated \xc2\xb1" "2 LU (ATSC A/85)  \xc2\xb7  true peak -2 dBTP" },
-    { "ATSC A/85",          -24, 2,   -2, true,  false, false, 0, false, "-24 LKFS \xc2\xb1" "2 LU, dialog for long-form  \xc2\xb7  true peak -2 dBTP" },
-    { "ARIB TR-B32",        -24, 1,   -1, false, false, false, 0, false, "Japan: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -1 dBTP" },
-    { "OP-59",              -24, 1,   -2, false, false, false, 0, false, "Australia: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -2 dBTP" },
-    { "EBU R128 s1 (ads)",  -23, 0.2, -1, false, false, false, -18, true, "Short-form: -23 LUFS \xc2\xb1" "0.2 LU  \xc2\xb7  short-term max -18 LUFS  \xc2\xb7  true peak -1 dBTP" },
+    { "EBU R128",           -23, 0.5, -1, false, false, false, 0, false, 0, "-23 LUFS \xc2\xb1" "0.5 LU  \xc2\xb7  true peak -1 dBTP" },
+    { "Netflix",            -27, 2,   -2, true,  false, true,  0, false, 0, "-27 LKFS dialog-gated \xc2\xb1" "2 LU  \xc2\xb7  true peak -2 dBTP" },
+    { "Spotify",            -14, 1,   -1, false, true,  false, 0, false, 0, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
+    { "YouTube",            -14, 1,   -1, false, true,  false, 0, false, 0, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
+    { "Apple Music",        -16, 1,   -1, false, true,  false, 0, false, 0, "Plays at -16 LUFS  \xc2\xb7  true peak -1 dBTP" },
+    { "Tidal",              -14, 1,   -1, false, true,  false, 0, false, 0, "Plays at -14 LUFS  \xc2\xb7  true peak -1 dBTP" },
+    { "Amazon Prime Video", -24, 2,   -2, true,  false, true,  0, false, 0, "-24 LKFS dialog-gated \xc2\xb1" "2 LU (ATSC A/85)  \xc2\xb7  true peak -2 dBTP" },
+    { "ATSC A/85",          -24, 2,   -2, true,  false, false, 0, false, 0, "-24 LKFS \xc2\xb1" "2 LU, dialog for long-form  \xc2\xb7  true peak -2 dBTP" },
+    { "ARIB TR-B32",        -24, 1,   -1, false, false, false, 0, false, 0, "Japan: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -1 dBTP" },
+    { "OP-59",              -24, 1,   -2, false, false, false, 0, false, 0, "Australia: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -2 dBTP" },
+    { "EBU R128 s1 (ads)",  -23, 0.2, -1, false, false, false, -18, true, 0, "Short-form: -23 LUFS \xc2\xb1" "0.2 LU  \xc2\xb7  short-term max -18 LUFS  \xc2\xb7  true peak -1 dBTP" },
+    { "Cinema trailer (TASA)", -23, 0, 0, false, false, true, 0, true, 85, "Trailers: at most 85 dB Leq(m) (TASA, ISO 21727 M-weighting)" },
+    { "Cinema ad (SAWA)",   -23, 0, 0, false, false, true, 0, true, 82, "Cinema ads: at most 82 dB Leq(m) (SAWA practice, ISO 21727 M-weighting)" },
 };
 
-// the order in the Target list: broadcast (with the short-form spec right after R128), film and series, music
+// the order in the Target list: broadcast (with the short-form spec right after R128), film, series and cinema, music
 // streaming. The group titles start at the entries kTargetGroupStart names.
-inline constexpr int kTargetOrder[kNumTargets] = { 0, 10, 7, 8, 9, 1, 6, 2, 3, 4, 5 };
-inline constexpr int kTargetGroupStart[3] = { 0, 5, 7 };
+inline constexpr int kTargetOrder[kNumTargets] = { 0, 10, 7, 8, 9, 1, 6, 11, 12, 2, 3, 4, 5 };
+inline constexpr int kTargetGroupStart[3] = { 0, 5, 9 };
 // clang-format on
 
 // the target of a parameter value, clamped to the table

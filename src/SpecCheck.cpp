@@ -105,8 +105,34 @@ SpecResult checkSpec(const Analyzer& an, const Target& tg) {
     const bool useDialog = tg.dialog && an.dialog > -70 && an.dialogShare >= 0.1;
     res.usesDialog = useDialog;
 
+    // ---- cinema (2026-12-18, Bernd's wish for Leq(m) for trailers): judged on Leq(m) after ISO 21727, the LUFS value
+    // is shown for information only (cinema has no LUFS spec)
+    if (tg.leqMax != 0) {
+        CheckRow r;
+        r.label = "Leq(m)";
+        r.want = "max " + fixed1(tg.leqMax) + " dB";
+        if (an.leqm <= -100) {
+            r.got = "--";
+            r.note = "nothing measured yet";
+        } else {
+            r.got = fixed1(an.leqm) + " dB";
+            r.diff = (an.leqm - tg.leqMax >= 0 ? "+" : "") + fixed1(an.leqm - tg.leqMax) + " dB";
+            r.light = an.leqm > tg.leqMax ? Light::red : Light::green;
+            r.note = an.leqm > tg.leqMax
+                         ? "too loud for the cinema limit, turn down " + fixed1(an.leqm - tg.leqMax) + " dB"
+                         : "under the cinema limit";
+        }
+        res.rows.push_back(r);
+        CheckRow info;
+        info.label = "Integrated";
+        info.want = "info only";
+        info.got = an.integrated > -70 ? fixed1(an.integrated) + " LUFS" : std::string("--");
+        info.note = "cinema is judged in Leq(m), not in LUFS";
+        res.rows.push_back(info);
+    }
+
     // ---- programme loudness
-    {
+    if (tg.leqMax == 0) {
         CheckRow r;
         const double v = useDialog ? an.dialog : an.integrated;
         r.label = tg.dialog ? (useDialog ? "Dialog-gated" : "Integrated (little dialog)") : "Integrated";
@@ -142,6 +168,8 @@ SpecResult checkSpec(const Analyzer& an, const Target& tg) {
     {
         CheckRow r;
         r.label = "True peak max";
+        // cinema (2026-12-18): no true-peak spec exists, 0 dBTP only marks full-scale overs; the note says so, the
+        // target column stays short so it fits the PDF table
         r.want = "max " + fixed1(tg.peak) + " dBTP";
         if (an.truePeakMax <= 0.000001) {
             r.got = "--";
@@ -151,7 +179,9 @@ SpecResult checkSpec(const Analyzer& an, const Target& tg) {
             r.got = fixed1(tp) + " dBTP";
             r.diff = (tp - tg.peak >= 0 ? "+" : "") + fixed1(tp - tg.peak) + " dB";
             r.light = tp > tg.peak ? Light::red : Light::green;
-            r.note = tp > tg.peak ? "over the limit" : "under the limit";
+            r.note = tg.leqMax != 0 ? (tp > tg.peak ? "over full scale" : "no full-scale overs")
+                     : tp > tg.peak ? "over the limit"
+                                    : "under the limit";
         }
         res.rows.push_back(r);
     }

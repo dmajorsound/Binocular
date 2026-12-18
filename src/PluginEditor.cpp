@@ -973,6 +973,10 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     const Target& tg = bn::targetAt(p);
     const double target = tg.lufs, tol = tg.tol;
     const int peakLimit = tg.peak;
+    // cinema (2026-12-18): Leq(m) decides, so the graph shows no LUFS target line or band and colours every moment
+    // mint (colour tolerance 99 LU). Showing -23 as a target would suggest a LUFS spec that does not exist for cinema.
+    const bool cinema = tg.leqMax != 0;
+    const double colourTol = cinema ? 99.0 : tol;
     static const double zoomLu[5] = {12, 18, 24, 32, 48}, zoomGrid[5] = {2, 3, 5, 10, 10};
     const int zoom = juce::jlimit(0, 4, (int)std::floor(proc.get(bn::pLoudZoom) + 0.5));
     const double R = zoomLu[zoom], gridStep = zoomGrid[zoom];
@@ -1050,6 +1054,12 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             col = th.dim;
             head = "Waiting for audio";
             detail = live ? "measuring ..." : measure >= 1 ? "starts when the DAW plays" : "no signal yet";
+        } else if (tg.leqMax != 0) {
+            // cinema (2026-12-18): judged on Leq(m) in the spec check, so the LUFS value is only shown
+            col = th.dim;
+            head = "Not judged";
+            detail = "cinema is judged in Leq(m) (" + (an.leqm > -100 ? oneDecimal(an.leqm) + " dB" : String("--")) +
+                     "), see the spec check";
         } else {
             const double dev = judged - target;
             const String tolText = String::fromUTF8(" \xc2\xb1") + (tol < 1 ? "0.5" : tol < 1.5 ? "1" : "2");
@@ -1144,6 +1154,8 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         String n0, n3;
         if (an.integrated <= -70)
             n0 = live ? "measuring ..." : measure >= 1 ? "starts when the DAW plays" : "no signal yet";
+        else if (cinema)  // 2026-12-18: the LUFS value is information only, Leq(m) decides
+            n0 = "info only, judged in Leq(m)";
         else if (tg.dialog && useDialog)
             n0 = "full mix; " + String(tg.name) + " judges the dialog";
         else if (tg.dialog)
@@ -1249,20 +1261,24 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
                 c.textR(fonts.axis, String((int)v), scaleX - 6 * usc, map(v));
             }
         }
-        c.colour(th.mint);
+        c.colour(cinema ? th.dim : th.mint);
         c.textR(fonts.axis, String((int)target), scaleX - 6 * usc, map(target));
         addHit(hLoudScale, scaleX - 34 * usc, cy0, 34 * usc, gh);
     }
     if (showGraph) {
         const float gy0 = cy0, gy1 = cy1;
-        c.colour(Theme::mix(th.panel, th.mint, th.dark ? 0.10 : 0.12));
-        c.rect(gx0, map(target + tol), gw, juce::jmax(c.hair, map(target - tol) - map(target + tol)));
+        if (!cinema) {
+            c.colour(Theme::mix(th.panel, th.mint, th.dark ? 0.10 : 0.12));
+            c.rect(gx0, map(target + tol), gw, juce::jmax(c.hair, map(target - tol) - map(target + tol)));
+        }
         for (int k = 1; k < 4; k++) {
             c.colour(th.grid);
             c.vline(gx0 + gw * k / 4, gy0, gh);
         }
-        c.colour(th.mint);
-        c.rect(gx0, map(target) - 0.7f * usc, gw, juce::jmax(c.hair, 1.4f * usc));
+        if (!cinema) {
+            c.colour(th.mint);
+            c.rect(gx0, map(target) - 0.7f * usc, gw, juce::jmax(c.hair, 1.4f * usc));
+        }
         c.colour(th.line);
         c.hline(gx0, gy1, gw);
         if (wholeMix)
@@ -1290,8 +1306,8 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             const float yl = (k > 0 && stepY[(size_t)k - 1] >= 0) ? (y + stepY[(size_t)k - 1]) / 2 : y;
             const float yn = (k < N - 1 && stepY[(size_t)k + 1] >= 0) ? stepY[(size_t)k + 1] : y;
             const float yr = (y + yn) / 2;
-            const juce::uint32 col =
-                th.loudness(-0.691 + 10 * std::log10(an.stepEnergy[(size_t)s] / an.stepCount[(size_t)s]), target, tol);
+            const juce::uint32 col = th.loudness(
+                -0.691 + 10 * std::log10(an.stepEnergy[(size_t)s] / an.stepCount[(size_t)s]), target, colourTol);
             const float x0 = gx0 + k * cw, xm = x0 + cw / 2, x1 = x0 + cw;
             const float x2 =
                 k < N - 1 ? x1 + juce::jmax(c.hair, 0.3f * cw) : x1;  // a pixel over the next step: no seams
@@ -1327,7 +1343,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             const double L = has ? -0.691 + 10 * std::log10(e / cnt) : -200;
             const String val = has ? oneDecimal(L) + " LUFS" : String("--");
             if (has && L > lo && L < hi) {
-                c.colour(th.loudness(L, target, tol));
+                c.colour(th.loudness(L, target, colourTol));
                 c.disc(xm, map(L), 3 * usc);
             }
             const float bw = juce::jmax(bn::Canvas::width(fonts.valueTiny, val), bn::Canvas::width(fonts.tiny, when)) +
@@ -1365,11 +1381,13 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             }
             if (v > lo) {
                 const float my = map(v);
-                c.colour(th.loudness(v, target, tol), live ? 1.0f : 0.5f);
+                c.colour(th.loudness(v, target, colourTol), live ? 1.0f : 0.5f);
                 c.box(x, my, mw, cy1 - my, 3 * usc);
             }
-            c.colour(th.mint);
-            c.rect(x - 1 * usc, map(target) - 0.7f * usc, mw + 2 * usc, juce::jmax(c.hair, 1.4f * usc));
+            if (!cinema) {  // no LUFS target for cinema (2026-12-18)
+                c.colour(th.mint);
+                c.rect(x - 1 * usc, map(target) - 0.7f * usc, mw + 2 * usc, juce::jmax(c.hair, 1.4f * usc));
+            }
             c.colour(th.dim);
             c.textC(fonts.meter, m == 0 ? "M" : "S", x + mw / 2, cy1 + 10 * usc);
             addHit(hReading0 + m, x - 3 * usc, cy0, mw + 6 * usc, gh);
