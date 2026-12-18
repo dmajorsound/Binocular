@@ -35,7 +35,8 @@ void LeqM::prepare(double sampleRate, int nch, bool countLfe) {
     rate = sampleRate;
     channels = nch < 1 ? 1 : nch > kMaxChannels ? kMaxChannels : nch;
 
-    // ---- channel weights, ISO 21727 Table 2: fronts 85 dB (weight 1), surrounds 82 dB (-3 dB, weight 0.5), the
+    // ---- channel weights, ISO 21727 Table 2: fronts 85 dB (weight 1), surrounds 82 dB (-3 dB, weight 0.5); in 7.1
+    // (merged 2026-12-18 with the 7.1 work) all four surrounds, sides and rears alike, as each is set to 82 dB; the
     // subwoofer 85 dB. Layouts: 2 = L R; 6 = L R C LFE Ls Rs; 8 = L R C LFE and four surrounds.
     weight.fill(1.0);
     if (channels >= 6) {

@@ -29,11 +29,27 @@ static double energyToLufs(double e) {
     return -0.691 + 10.0 * std::log10(e);
 }
 
-// what the band pages compare, as one number: stereo, or in 5.1 front, surround or downmix.
+// what the band pages compare, as one number: stereo, or in 5.1 / 7.1 front, surround or downmix.
 // When it changes, the band layout is set up again (the old spectra belong to other signals).
+// (2026-12-16, 7.1: its own numbers, 20..22, so a switch between 5.1 and 7.1 also starts the spectra again)
 static int inputKey(const Settings& s) {
-    return s.surround ? 10 + s.pair : 0;
+    return s.surround ? (s.sevenOne ? 20 : 10) + s.pair : 0;
 }
+
+// BS.1770 channel weights, in Binocular's channel order L, R, C, LFE, Ls (Lss), Rs (Rss), Lrs, Rrs.
+//   5.1: L, R, C 1.0, Ls, Rs 1.41 (+1.5 dB), LFE not counted (ITU-R BS.1770-4/-5, table 3).
+//   7.1 (2026-12-16, Bernd's wish): by the position table of BS.1770-4/-5 (table 4): +1.5 dB only for speakers between
+//   60 and 120 degrees, so the side surrounds (90 degrees) get 1.41 and the rear surrounds (135..150 degrees) 1.0.
+//   Rejected: 1.41 for all four surrounds, as some older meters do for 7.1. It is not what the standard says, and the
+//   difference is small in a normal mix (a few tenths of an LU; up to +1.5 LU only if the rears alone play). If Bernd's
+//   reference meter (Dolby Media Meter, Pro Tools) reads a 7.1 mix differently, this table is the place to compare.
+static const double kWeight[Analyzer::kMaxCh] = {1.0, 1.0, 1.0, 0.0, 1.41, 1.41, 1.0, 1.0};
+
+// speaker angles for the vectorscope, radians, x to the right, 0 = straight ahead (the LFE has no direction)
+//   5.1 after ITU-R BS.775: L -30, R +30, C 0, Ls -110, Rs +110 degrees
+//   7.1 after ITU-R BS.2051 system I (2026-12-16): L -30, R +30, C 0, Lss -90, Rss +90, Lrs -135, Rrs +135 degrees
+static const double kAngle51[Analyzer::kMaxCh] = {-0.5236, 0.5236, 0.0, 0.0, -1.9199, 1.9199, 0.0, 0.0};
+static const double kAngle71[Analyzer::kMaxCh] = {-0.5236, 0.5236, 0.0, 0.0, -1.5708, 1.5708, -2.3562, 2.3562};
 
 constexpr int Analyzer::kBandCounts[10];
 
@@ -528,6 +544,13 @@ void Analyzer::store(long long slot, double em, double es, bool isDialog, double
 //   - syllables: the 25 ms levels of the last second move by at least 4.5 dB (standard deviation)
 // A decision holds for half a second, so the gaps between words stay dialog.
 // This is Binocular's own detector, not Dolby Dialogue Intelligence; for a delivery, check with Dolby's meter.
+// Tested 2026-12-16 (Bernd's wish to validate it) with tests/dialogcheck.cpp on synthetic material: right on speech
+// alone, in 5.1 / 7.1, quiet, reverberant, against chords, noise and singing. Known weaknesses, deliberately not
+// tuned yet (a change moves every mix's reading and should first be checked on real mixes; docs/dialog-detector.md):
+//   - a music bed 15 dB under the voice hides the syllable rhythm (the 4.5 dB movement): dialog over score is missed
+//   - the decision lags about a second (the last second, plus the hold): after a hard cut to loud music, that music
+//     still counts as dialog and pulls the dialog reading up
+//   - a plucked melody passes all four tests (the glide test cannot tell a note step from a glide)
 bool Analyzer::detectSpeech() {
     const double ratio = spBandSum / (spFullSum + kTiny);
     const double bandDb = 10 * std::log10(spBandSum / std::max<long long>(1, slotCount) + kTiny);
@@ -823,8 +846,8 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
             setup(s);
     }
 
-    // stereo <-> 5.1: a new loudness measurement (the channel weights differ)
-    const int nch = s.surround ? 6 : 2;
+    // stereo <-> 5.1 <-> 7.1: a new loudness measurement (the channel weights differ)
+    const int nch = s.surround ? (s.sevenOne ? 8 : 6) : 2;
     if (nch != channels) {
         channels = nch;
         loudnessReset();
@@ -875,11 +898,12 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
 
     // ---- per sample
 
-    // BS.1770 channel weights: L, R, C 1.0, Ls, Rs 1.41 (+1.5 dB), LFE not counted
-    static const double weight[6] = {1.0, 1.0, 1.0, 0.0, 1.41, 1.41};
+    // BS.1770 channel weights: see kWeight at the top of this file
+    const double* weight = kWeight;
+    const double* ang = s.sevenOne ? kAngle71 : kAngle51;
     int gw = gonioWrite.load(std::memory_order_relaxed);
-    float pk[6] = {0, 0, 0, 0, 0, 0};
-    double x[6] = {0, 0, 0, 0, 0, 0};
+    float pk[kMaxCh] = {};
+    double x[kMaxCh] = {};
     for (int i = 0; i < n; i++) {
         for (int c = 0; c < nch; c++)
             x[c] = (double)ch[c][i];
@@ -887,14 +911,23 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
             // the two sides the band pages compare: L / R, or in 5.1 the stereo downmix Lo / Ro
             // (the plug-in always uses the downmix; front and surround remain for the tests)
             double xl = x[0], xr = x[1];
+            // 7.1 folds to 5.1 first: Ls = (Lss + Lrs) at -3 dB each, Rs the same (2026-12-16, 7.1). Why: this is the
+            // 7.1 to 5.1 fold-down of Dolby's decoders, so a 7.1 mix and its own 5.1 fold-down give the same Lo / Ro,
+            // and the downmix presets keep their meaning. Rejected: each of the four surrounds at the 5.1 surround
+            // gain straight into Lo / Ro (the surrounds would come out 3 dB louder than in the 5.1 chain).
+            double ls = x[4], rs = x[5];
+            if (s.sevenOne) {
+                ls = 0.70710678 * (x[4] + x[6]);
+                rs = 0.70710678 * (x[5] + x[7]);
+            }
             if (s.surround && s.pair == 1) {
                 // surround: Ls / Rs
-                xl = x[4];
-                xr = x[5];
+                xl = ls;
+                xr = rs;
             } else if (s.surround && s.pair == 2) {
                 // downmix: Lo = L + c C + s Ls + l LFE, Ro = R + c C + s Rs + l LFE
-                xl = x[0] + s.dmxCentre * x[2] + s.dmxSurround * x[4] + s.dmxLfe * x[3];
-                xr = x[1] + s.dmxCentre * x[2] + s.dmxSurround * x[5] + s.dmxLfe * x[3];
+                xl = x[0] + s.dmxCentre * x[2] + s.dmxSurround * ls + s.dmxLfe * x[3];
+                xr = x[1] + s.dmxCentre * x[2] + s.dmxSurround * rs + s.dmxLfe * x[3];
             }
 
             // the full-signal averages (a tiny alternating offset keeps them out of slow denormal numbers)
@@ -925,18 +958,17 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
             }
         }
 
-        if (running && shown && nch == 6) {
-            // 5.1 vectorscope: levels per channel, and every 32 samples the energy vector (the energies of the five
+        if (running && shown && nch >= 6) {
+            // 5.1 / 7.1 vectorscope: levels per channel, and every 32 samples the energy vector (the energies of the
             // speakers as weights on their directions; its length says how focused the sound is)
-            for (int c = 0; c < 6; c++) {
+            for (int c = 0; c < nch; c++) {
                 channelPower[(size_t)c] += (x[c] * x[c] - channelPower[(size_t)c]) * vecK;
                 vecAcc[(size_t)c] += x[c] * x[c];
             }
             if (++vecCount >= 32) {
-                // speaker angles after ITU-R BS.775, radians: L -30, R +30, C 0, (LFE), Ls -110, Rs +110 degrees
-                static const double ang[6] = {-0.5236, 0.5236, 0.0, 0.0, -1.9199, 1.9199};
+                // speaker angles: kAngle51 / kAngle71 at the top of this file
                 double sum = 0, vx = 0, vy = 0;
-                for (int c = 0; c < 6; c++) {
+                for (int c = 0; c < nch; c++) {
                     if (c == 3)
                         continue;
                     const double e = vecAcc[(size_t)c];
@@ -986,9 +1018,10 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
             slotCount++;
             measuredSamples++;
 
-            // dialog detection: the band-limited mix (5.1: mostly the centre), decimated to about 8 kHz for the pitch
-            // search, and its level per 25 ms sub-frame for the syllable rhythm
-            const double d = nch == 6 ? x[2] + 0.25 * (x[0] + x[1]) : 0.5 * (x[0] + x[1]);
+            // dialog detection: the band-limited mix (5.1 and 7.1: mostly the centre; 7.1 uses the same mix as 5.1,
+            // since dialog sits in the centre in both and the extra rears carry none), decimated to about 8 kHz for the
+            // pitch search, and its level per 25 ms sub-frame for the syllable rhythm
+            const double d = nch >= 6 ? x[2] + 0.25 * (x[0] + x[1]) : 0.5 * (x[0] + x[1]);
             const double h = spB[0] * d + spB[1] * spHx1 + spB[2] * spHx2 - spA[0] * spHy1 - spA[1] * spHy2;
             spHx2 = spHx1;
             spHx1 = d;

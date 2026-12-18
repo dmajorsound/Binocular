@@ -5,7 +5,7 @@
 //
 //    - correlation and mono loss in 4 to 256 frequency bands, plus the time offset and polarity between the two sides
 //    - the full-signal correlation, balance and width, and the goniometer trace
-//    - for 5.1: the energy vector of the five speakers (the vectorscope) and the stereo downmix for the band pages
+//    - for 5.1 and 7.1: the energy vector of the speakers (the vectorscope) and the stereo downmix for the band pages
 //    - loudness after ITU-R BS.1770 / EBU R128: momentary, short-term, integrated, loudness range, true peak,
 //      a dialog-gated value (with Binocular's own dialog detection) and a history for the graph
 //
@@ -42,11 +42,18 @@ struct Settings {
     int measure = 1;      // loudness: 0 always, 1 while the DAW plays, 2 by timecode
     int span = 1;         // history: 0..6 = 1, 5, 15, 30 min, 1, 2, 5 h
     double dmxCentre = 0.70710678, dmxSurround = 0.70710678, dmxLfe = 0;  // downmix gains (linear)
-    bool surround = false;  // the track is 5.1: channels come as L, R, C, LFE, Ls, Rs
-    bool leqLfe = true;     // Leq(m): the LFE counts (ISO 21727 Table 2), 2026-12-18
-    int pair = 0;           // 5.1: what the band pages compare: 0 front (L / R), 1 surround (Ls / Rs), 2 the stereo
-                            // downmix (Lo / Ro with the gains above). The plug-in always uses 2 (5.1 as a whole);
-                            // 0 and 1 stay for the tests.
+    bool surround = false;  // the track is 5.1 or 7.1: channels come as L, R, C, LFE, Ls, Rs (+ Lrs, Rrs in 7.1)
+    // 7.1 (2026-12-16, Bernd's wish: film mixes are often 7.1): the track is 7.1, channels come as
+    // L, R, C, LFE, Lss, Rss, Lrs, Rrs (sides in slots 4 / 5 where 5.1 has its surrounds, the rears added at 6 / 7).
+    // Why an extra flag and not a channel count instead of 'surround': everything that is true for 5.1 (downmix,
+    // vectorscope, the centre-weighted dialog mix) stays true for 7.1, so 'surround' keeps meaning "not stereo" and
+    // the code that only 7.1 needs asks for this flag. Rejected: a separate 7.1 code path (twice the code to keep
+    // right).
+    bool sevenOne = false;
+    bool leqLfe = true;  // Leq(m): the LFE counts (ISO 21727 Table 2), 2026-12-18, Bernd confirmed the same day
+    int pair = 0;        // 5.1: what the band pages compare: 0 front (L / R), 1 surround (Ls / Rs), 2 the stereo
+                         // downmix (Lo / Ro with the gains above). The plug-in always uses 2 (5.1 as a whole);
+                         // 0 and 1 stay for the tests.
 };
 
 // where the DAW is, for "measure while playing" and the timecode
@@ -72,7 +79,7 @@ public:
     // a fresh start at this sample rate: every reading, the loudness measurement, the history
     void prepare(double sampleRate, const Settings& s);
 
-    // ch: the input, 2 channels (L, R) or 6 (L, R, C, LFE, Ls, Rs)
+    // ch: the input, 2 channels (L, R), 6 (L, R, C, LFE, Ls, Rs) or 8 (L, R, C, LFE, Lss, Rss, Lrs, Rrs)
     template <class Real>
     void process(const Real* const* ch, int n, const Settings& s, const Transport& t);
 
@@ -107,16 +114,19 @@ public:
     std::array<float, kGonioSize> gonioX{}, gonioY{};
     std::atomic<int> gonioWrite{0};
 
-    // 5.1 vectorscope: where the sound comes from. Every 32 samples the energy vector of L, R, C, Ls, Rs
-    // (speakers at -30, +30, 0, -110, +110 degrees after ITU-R BS.775): x to the right, y to the front, length 0..1
+    // 5.1 / 7.1 vectorscope: where the sound comes from. Every 32 samples the energy vector of the speakers
+    // (5.1: L, R, C, Ls, Rs at -30, +30, 0, -110, +110 degrees after ITU-R BS.775; 7.1: the sides at -90 / +90 and the
+    // rears at -135 / +135 degrees after ITU-R BS.2051 system I): x to the right, y to the front, length 0..1
     // (1 = one speaker alone, toward 0 = spread over all). Silence is stored as NaN.
+    // kMaxCh: the most channels Binocular reads (7.1; 2026-12-16, before: 6 for 5.1)
+    static constexpr int kMaxCh = 8;
     static constexpr int kVecSize = 4096;
     std::array<float, kVecSize> vecX{}, vecY{};
     std::atomic<int> vecWrite{0};
-    std::array<double, 6> channelPower{};  // per channel, averaged over 30 ms
+    std::array<double, kMaxCh> channelPower{};  // per channel, averaged over 30 ms
 
     // loudness
-    int channels = 2;  // 2 or 6 (5.1)
+    int channels = 2;  // 2, 6 (5.1) or 8 (7.1)
     bool measuring = false;
     double dialog = -200;    // dialog-gated integrated loudness (only the parts found to be dialog)
     double dialogShare = 0;  // how much of the measurement is dialog, 0..1
@@ -124,8 +134,8 @@ public:
     double momentary = -200, shortTerm = -200, integrated = -200, range = -1;
     double truePeakMax = 0;  // linear, 0 = none yet
     double momentaryMax = -200, shortTermMax = -200;
-    int measuredSlots = 0;                      // 100 ms slots in the measurement
-    std::array<std::atomic<float>, 6> peaks{};  // true peak per channel since the editor last took it
+    int measuredSlots = 0;                           // 100 ms slots in the measurement
+    std::array<std::atomic<float>, kMaxCh> peaks{};  // true peak per channel since the editor last took it
     // history graph: 360 steps of momentary energy (sum and count), the newest step
     std::array<double, kSteps> stepEnergy{}, stepCount{};
     int newestStep = -1;
@@ -207,7 +217,7 @@ private:
     // ---- the full signal, the vectorscope, change detection
     double sxyAvg = 0, sxxAvg = 0, syyAvg = 0;  // the full signal
     double totalHeldTime = 0;
-    std::array<double, 6> vecAcc{};
+    std::array<double, kMaxCh> vecAcc{};
     int vecCount = 0;
     double denormal = 1e-18;  // alternating -360 dB offset keeps the meter averages out of denormals
     int lastBands = -1, lastInput = -1;
@@ -215,12 +225,13 @@ private:
 
     // ---- loudness engine
     double kb0 = 0, kb1 = 0, kb2 = 0, ka1 = 0, ka2 = 0, hb0 = 1, hb1 = -2, hb2 = 1, ha1 = 0, ha2 = 0;
-    std::array<std::array<double, 4>, 6> kState{};  // K-weighting per channel: shelf z1 z2, high-pass z1 z2
-    static constexpr int kTpTaps = 24;              // true peak: taps per phase
+    std::array<std::array<double, 4>, kMaxCh> kState{};  // K-weighting per channel: shelf z1 z2, high-pass z1 z2
+    static constexpr int kTpTaps = 24;                   // true peak: taps per phase
     int oversample = 4;
     std::array<double, 4 * kTpTaps> tpCoef{};  // per phase, kTpTaps each
-    std::array<std::array<double, 32>, 6> tpHist{};
-    std::array<double, 6> tpPrev1{}, tpPrev2{};  // the last two oversampled values (magnitude): the peak between them
+    std::array<std::array<double, 32>, kMaxCh> tpHist{};
+    std::array<double, kMaxCh> tpPrev1{},
+        tpPrev2{};  // the last two oversampled values (magnitude): the peak between them
     int tpWrite = 0;
     std::vector<double> slotMom, slotShort;  // per slot of the timeline
     std::vector<char> slotUsed, slotDialog;
@@ -234,8 +245,8 @@ private:
     std::array<double, kHistBins> dlgCount{}, dlgEnergy{};
     int dialogSlots = 0;
 
-    // dialog detection: a band-limited mix (centre-weighted in 5.1), its voicing (pitch periodicity), its share of the
-    // energy and the syllable rhythm of its level. Decided per 100 ms slot, held for half a second.
+    // dialog detection: a band-limited mix (centre-weighted in 5.1 and 7.1), its voicing (pitch periodicity), its share
+    // of the energy and the syllable rhythm of its level. Decided per 100 ms slot, held for half a second.
     double spB[6]{}, spA[4]{};  // band-pass 250 Hz .. 3.5 kHz: high-pass b0 b1 b2, low-pass b0 b1 b2 / a1 a2 each
     double spHx1 = 0, spHx2 = 0, spHy1 = 0, spHy2 = 0, spLx1 = 0, spLx2 = 0, spLy1 = 0, spLy2 = 0;
     double spBandSum = 0, spFullSum = 0, spDecAcc = 0, spSubSum = 0;

@@ -8,6 +8,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ErrorLog.h"
+#include "Layout.h"
 
 // ---------------------------------------------------------------------------------------------------------------------
 //  Construction: one host parameter per entry of bn::kParams, then the worker thread for the FFT work.
@@ -110,6 +111,7 @@ bn::Settings BinocularProcessor::settings() const {
     }
 
     s.surround = surround.load();
+    s.sevenOne = sevenOne.load();
     return s;
 }
 
@@ -117,20 +119,14 @@ bn::Settings BinocularProcessor::settings() const {
 //  Channel layouts
 // ---------------------------------------------------------------------------------------------------------------------
 
-// a 5.1 set: L, R, C, LFE and two surrounds (rear or side; hosts name them differently)
-static bool isFivePointOne(const juce::AudioChannelSet& s) {
-    using T = juce::AudioChannelSet;
-    return s.size() == 6 && s.getChannelIndexForType(T::left) >= 0 && s.getChannelIndexForType(T::right) >= 0 &&
-           s.getChannelIndexForType(T::centre) >= 0 && s.getChannelIndexForType(T::LFE) >= 0 &&
-           (s.getChannelIndexForType(T::leftSurround) >= 0 || s.getChannelIndexForType(T::leftSurroundSide) >= 0) &&
-           (s.getChannelIndexForType(T::rightSurround) >= 0 || s.getChannelIndexForType(T::rightSurroundSide) >= 0);
-}
+// isFivePointOne, sevenPointOneMap, isSevenPointOne: see Layout.h
 
-// stereo (or mono in, stereo out) and 5.1 (in = out): the host picks what fits the track, Binocular follows
+// stereo (or mono in, stereo out), 5.1 and 7.1 (in = out): the host picks what fits the track, Binocular follows
+// (7.1 added 2026-12-16, Bernd's wish)
 bool BinocularProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
     const auto mono = juce::AudioChannelSet::mono(), stereo = juce::AudioChannelSet::stereo();
     const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
-    if (isFivePointOne(out)) {
+    if (bn::isFivePointOne(out) || bn::isSevenPointOne(out)) {
         if (in != out)
             return false;
     } else if (out != stereo || (in != stereo && in != mono))
@@ -145,7 +141,9 @@ bool BinocularProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
 // Before playback: the layout the host chose, a fresh analyzer for this sample rate, and a block of zeros for channels
 // the host does not send (allocated here, not on the audio thread).
 void BinocularProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
-    surround = isFivePointOne(getChannelLayoutOfBus(true, 0));
+    const auto layout = getChannelLayoutOfBus(true, 0);
+    sevenOne = bn::isSevenPointOne(layout);
+    surround = sevenOne.load() || bn::isFivePointOne(layout);
     analyzer.prepare(sampleRate, settings());
     silence.assign((size_t)juce::jmax(1, samplesPerBlock) * 2, 0.0);
 }
@@ -169,15 +167,22 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
         silence.assign((size_t)n * 2, 0.0);  // only grows when the host's block grows
     const Real* zeros = reinterpret_cast<const Real*>(silence.data());
 
-    // the main bus: stereo (mono feeds both sides) or 5.1, put in the order L, R, C, LFE, Ls, Rs whatever order the
-    // host uses (hosts differ: some send L R C LFE Ls Rs, others L C R Ls Rs LFE)
+    // the main bus: stereo (mono feeds both sides), 5.1 or 7.1, put in the order L, R, C, LFE, Ls, Rs (7.1: + Lrs, Rrs)
+    // whatever order the host uses (hosts differ: some send L R C LFE Ls Rs, others L C R Ls Rs LFE)
     auto mainIn = getBusBuffer(buffer, true, 0);
     const int nMain = mainIn.getNumChannels();
     const auto layout = getChannelLayoutOfBus(true, 0);
-    const bool isSurround = isFivePointOne(layout) && nMain == 6;
+    int map71[8];
+    const bool isSeven = nMain == 8 && bn::sevenPointOneMap(layout, map71);
+    const bool isSurround = isSeven || (bn::isFivePointOne(layout) && nMain == 6);
     surround = isSurround;
-    const Real* ch[6] = {zeros, zeros, zeros, zeros, zeros, zeros};
-    if (isSurround) {
+    sevenOne = isSeven;
+    const Real* ch[8] = {zeros, zeros, zeros, zeros, zeros, zeros, zeros, zeros};
+    if (isSeven) {
+        // 7.1: in the order L, R, C, LFE, Lss, Rss, Lrs, Rrs (see sevenPointOneMap)
+        for (int c = 0; c < 8; c++)
+            ch[c] = mainIn.getReadPointer(map71[c]);
+    } else if (isSurround) {
         using T = juce::AudioChannelSet;
         const T::ChannelType types[6][2] = {{T::left, T::left},
                                             {T::right, T::right},

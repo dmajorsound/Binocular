@@ -44,8 +44,31 @@ jobs:
           git -C ../clap-juce-extensions submodule update --init --recursive --depth 1
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DBN_UPDATE_TEST=ON -DBN_LOG_TEST=ON
-          cmake --build build --config Release --target Binocular_VST3 Binocular_AU Binocular_CLAP BinocularUpdateTest BinocularLogTest --parallel 4
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DBN_UPDATE_TEST=ON -DBN_LOG_TEST=ON -DBN_LAYOUT_TEST=ON -DBN_MEASURE_TEST=ON
+          cmake --build build --config Release --target Binocular_VST3 Binocular_AU Binocular_CLAP BinocularUpdateTest BinocularLogTest BinocularLayoutTest BinocularEbuCheck BinocularDialogCheck BinocularReportCheck --parallel 4
+      # 2026-12-16 (Bernd's wish, with the 7.1 support): the measuring is tested before anything is released.
+      # Before, tests/ebucheck.cpp was only run by hand, so a change could break the loudness meter unnoticed.
+      # Mac only: the measuring is plain C++ and the same on both systems; the Windows job builds the tests as well
+      # (a compile check) but the slower run is left to the Mac.
+      - name: Self-test - loudness against the EBU test cases (and 7.1)
+        run: |
+          T=$(find build -type f -name BinocularEbuCheck -perm -u+x | head -1)
+          "$T"
+      - name: Self-test - the dialog detector on synthetic material
+        run: |
+          T=$(find build -type f -name BinocularDialogCheck -perm -u+x | head -1)
+          "$T"
+      # 2026-12-18 (loudness report PR): spec check, outliers, PDF / CSV and Leq(m) against ISO 21727 Table 1.
+      # Runs in a temp folder because it writes its example reports next to itself.
+      - name: Self-test - spec check, report and Leq(m)
+        run: |
+          T=$(find build -type f -name BinocularReportCheck -perm -u+x | head -1)
+          T=$(cd "$(dirname "$T")" && pwd)/$(basename "$T")
+          mkdir -p "$RUNNER_TEMP/reportcheck" && cd "$RUNNER_TEMP/reportcheck" && "$T"
+      - name: Self-test - the 5.1 / 7.1 speaker maps
+        run: |
+          T=$(find build -type f -name BinocularLayoutTest -perm -u+x | head -1)
+          "$T"
       - name: Self-test - the error log
         run: |
           T=$(find build -type f -name BinocularLogTest -perm -u+x | head -1)
@@ -178,8 +201,16 @@ jobs:
           git -C ../clap-juce-extensions submodule update --init --recursive --depth 1
       - name: Build
         run: |
-          cmake -S . -B build -A x64 -DBN_UPDATE_TEST=ON -DBN_LOG_TEST=ON
-          cmake --build build --config Release --target Binocular_VST3 Binocular_CLAP BinocularUpdateTest BinocularLogTest --parallel 4
+          cmake -S . -B build -A x64 -DBN_UPDATE_TEST=ON -DBN_LOG_TEST=ON -DBN_LAYOUT_TEST=ON -DBN_MEASURE_TEST=ON
+          cmake --build build --config Release --target Binocular_VST3 Binocular_CLAP BinocularUpdateTest BinocularLogTest BinocularLayoutTest BinocularEbuCheck BinocularDialogCheck BinocularReportCheck --parallel 4
+      # 2026-12-16: the speaker maps on Windows too (VST3 hands over its own layouts here); the loudness and dialog
+      # tests are only built here, as a compile check (they run in the Mac job)
+      - name: Self-test - the 5.1 / 7.1 speaker maps
+        shell: pwsh
+        run: |
+          $T = (Get-ChildItem -Path build -Recurse -Filter BinocularLayoutTest.exe | Select-Object -First 1).FullName
+          & $T
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Self-test - the error log
         shell: pwsh
         run: |

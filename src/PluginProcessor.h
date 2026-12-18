@@ -82,7 +82,8 @@ public:
     }
 
     bn::Analyzer analyzer;              // all the measuring (see Analyzer.h)
-    std::atomic<bool> surround{false};  // the track is 5.1 (the host's channel layout decides)
+    std::atomic<bool> surround{false};  // the track is 5.1 or 7.1 (the host's channel layout decides)
+    std::atomic<bool> sevenOne{false};  // the track is 7.1 (2026-12-16, Bernd's wish)
 
 private:
     template <class Real>

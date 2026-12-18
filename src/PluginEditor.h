@@ -234,15 +234,17 @@ private:
     juce::Image vecImage;
     juce::uint32 vecBg = 0;
     int vecRead = 0;
-    double shapeTop = -120;                                    // the loudest speaker, for the shape's scale
-    double shapeDb[6] = {-120, -120, -120, -120, -120, -120};  // speaker shape: up at once, down at 24 dB per second
+    double shapeTop = -120;  // the loudest speaker, for the shape's scale
+    double shapeDb[8] = {-120, -120, -120, -120,
+                         -120, -120, -120, -120};  // speaker shape: up at once, down at 24 dB per second
     double lastVecX = std::numeric_limits<double>::quiet_NaN(), lastVecY = 0;
     double gonioPeak = 0;
 
     // peak meters
-    double peakDb[6] = {-120, -120, -120, -120, -120, -120};  // the shown level: falls back 20 dB per second
-    double holdDb[6] = {-120, -120, -120, -120, -120, -120};  // the peak hold line: 2 s, then falls back
-    double holdTime[6] = {};
+    double peakDb[8] = {-120, -120, -120, -120,
+                        -120, -120, -120, -120};  // the shown level: falls back 20 dB per second
+    double holdDb[8] = {-120, -120, -120, -120, -120, -120, -120, -120};  // the peak hold line: 2 s, then falls back
+    double holdTime[8] = {};                          // [8]: up to 7.1 (2026-12-16; before: 6 for 5.1)
     std::array<float, bn::Analyzer::kSteps> stepY{};  // the history graph's points of the last frame
 
     // spec check and whole mix: what was drawn last (for the status line), and the whole mix, worked out a few

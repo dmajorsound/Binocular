@@ -292,7 +292,7 @@ void BinocularEditor::paintFrame(juce::Graphics& g) {
     if (view <= 1)
         drawBands(c);
     else if (view == 2) {
-        if (an.channels == 6)
+        if (an.channels >= 6)  // 5.1 and 7.1 (2026-12-16)
             drawVectorscope(c);
         else
             drawGoniometer(c);
@@ -376,7 +376,7 @@ void BinocularEditor::drawHeader(bn::Canvas& c) {
     const float wp = wx * usc;
     {
         // the format Binocular found on this track, as a small tag after the name
-        const String tag = an.channels == 6 ? "5.1" : "Stereo";
+        const String tag = an.channels == 8 ? "7.1" : an.channels == 6 ? "5.1" : "Stereo";
         // (after the tagline, so it never meets the tabs)
         const float tagX = ux(79) +
                            bn::Canvas::width(fonts.body, String::fromUTF8("Mmm\xe2\x80\xa6"
@@ -584,8 +584,12 @@ void BinocularEditor::drawDownmix(bn::Canvas& c, float x, float y) {
     const bool manual = mode == 2;
     const float h = 20 * usc;
     c.colour(th.muted);
-    c.textL(fonts.small, "5.1 measured as downmix", x, y + h / 2);
-    downmixBox = {x + bn::Canvas::width(fonts.small, "5.1 measured as downmix") + 8 * usc, y, 118 * usc, h};
+    // 7.1 (2026-12-16): the same row; the analyzer first folds the four surrounds to Ls / Rs (each -3 dB), the note
+    // below says so
+    const bool seven = an.channels == 8;
+    const String head = seven ? "7.1 measured as downmix" : "5.1 measured as downmix";
+    c.textL(fonts.small, head, x, y + h / 2);
+    downmixBox = {x + bn::Canvas::width(fonts.small, head) + 8 * usc, y, 118 * usc, h};
     addHit(hDownmix, downmixBox.getX(), y, downmixBox.getWidth(), h);
     dropdown(c, downmixBox.getX(), y, downmixBox.getWidth(), h, hover == hDownmix || listOpen == 5,
              kDownmixNames[juce::jlimit(0, 2, mode)], fonts.small);
@@ -593,8 +597,9 @@ void BinocularEditor::drawDownmix(bn::Canvas& c, float x, float y) {
     if (!manual) {
         c.colour(th.dim);
         c.textL(fonts.note,
-                mode == 0 ? "Lo = L + 0.707 C + 0.707 Ls, LFE not used"
-                          : "Lo = L + 0.707 C + 0.707 Ls + 0.316 LFE  (C, Ls/Rs -3 dB, LFE -10 dB)",
+                String(mode == 0 ? "Lo = L + 0.707 C + 0.707 Ls, LFE not used"
+                                 : "Lo = L + 0.707 C + 0.707 Ls + 0.316 LFE  (C, Ls/Rs -3 dB, LFE -10 dB)") +
+                    (seven ? "   (Ls = 0.707 Lss + 0.707 Lrs)" : ""),
                 fx, y + h / 2);
         return;
     }
@@ -664,7 +669,7 @@ void BinocularEditor::drawGoniometer(bn::Canvas& c) {
     const float size = std::floor((262 + ex) * usc);
     const float cx = std::floor(dx + dw / 2), cy = std::floor(dy + dh / 2);
     const bool frozen = proc.get(bn::pFreeze) >= 0.5;
-    const bool surround = an.channels == 6;
+    const bool surround = an.channels >= 6;  // 5.1 and 7.1 (2026-12-16)
     // 5.1 is compared as a whole: its stereo downmix Lo / Ro
     const String first = surround ? "Lo" : "L";
     const String second = surround ? "Ro" : "R";
@@ -795,10 +800,12 @@ void BinocularEditor::drawGoniometer(bn::Canvas& c) {
     }
 }
 
-// 5.1 vectorscope: where the sound comes from.
-// The five speakers on a circle (ITU-R BS.775: C ahead, L / R at 30 degrees, Ls / Rs at 110 degrees), their levels
-// as a shape, and the energy vector as a trace with afterglow. In the middle: the sound is spread over all speakers;
-// at the edge: it comes from one speaker.
+// 5.1 / 7.1 vectorscope: where the sound comes from.
+// The speakers on a circle (5.1 after ITU-R BS.775: C ahead, L / R at 30 degrees, Ls / Rs at 110 degrees; 7.1 after
+// ITU-R BS.2051 system I: the sides at 90, the rears at 135 degrees), their levels as a shape, and the energy vector as
+// a trace with afterglow. In the middle: the sound is spread over all speakers; at the edge: it comes from one speaker.
+// 7.1 (2026-12-16, Bernd's wish): the same picture with seven speakers; the angles match the analyzer's (Analyzer.cpp,
+// kAngle71), so the trace points at the speaker it should.
 void BinocularEditor::drawVectorscope(bn::Canvas& c) {
     const float dx = ux(16), dw = (648 + wx) * usc, dy = uy(52), dh = (286 + ex) * usc;
     const float size = std::floor((262 + ex) * usc);
@@ -812,9 +819,18 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
         vecBg = th.panel;
     }
     const double R = S / 2.0 - 22 * usc * scale, h2 = std::floor(S / 2.0);
-    static const float ang[5] = {-0.5236f, 0.0f, 0.5236f, 1.9199f, -1.9199f};  // L C R Rs Ls: around the circle
-    static const int chan[5] = {0, 2, 1, 5, 4};
-    static const char* names[5] = {"L", "C", "R", "Rs", "Ls"};
+    // the speakers clockwise around the circle, from L: their angle, the analyzer's channel and the name
+    static const float ang51[5] = {-0.5236f, 0.0f, 0.5236f, 1.9199f, -1.9199f};  // L C R Rs Ls
+    static const int chan51[5] = {0, 2, 1, 5, 4};
+    static const char* names51[5] = {"L", "C", "R", "Rs", "Ls"};
+    static const float ang71[7] = {-0.5236f, 0.0f, 0.5236f, 1.5708f, 2.3562f, -2.3562f, -1.5708f};  // L C R Rss Rrs ...
+    static const int chan71[7] = {0, 2, 1, 5, 7, 6, 4};
+    static const char* names71[7] = {"L", "C", "R", "Rss", "Rrs", "Lrs", "Lss"};
+    const bool seven = an.channels == 8;
+    const int ns = seven ? 7 : 5;
+    const float* ang = seven ? ang71 : ang51;
+    const int* chan = seven ? chan71 : chan51;
+    const char* const* names = seven ? names71 : names51;
     {
         juce::Graphics ig(vecImage);
         if (!frozen) {
@@ -824,7 +840,7 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
         ig.setColour(Theme::colour(th.grid));
         for (float f : {1.0f / 3, 2.0f / 3})
             ig.drawEllipse((float)(h2 - R * f), (float)(h2 - R * f), (float)(2 * R * f), (float)(2 * R * f), 1.0f);
-        for (int k = 0; k < 5; k++)
+        for (int k = 0; k < ns; k++)
             ig.drawLine((float)h2, (float)h2, (float)(h2 + std::sin(ang[k]) * R), (float)(h2 - std::cos(ang[k]) * R),
                         1.0f);
         ig.setColour(Theme::colour(th.line));
@@ -866,8 +882,8 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
 
     // the speaker levels as a shape
     // every speaker follows its energy: up at once, down at 24 dB per second, so the shape moves with the mix
-    double db[6];
-    for (int k = 0; k < 6; k++) {
+    double db[8];
+    for (int k = 0; k < 8; k++) {
         const double now = 10 * std::log10(an.channelPower[(size_t)k] + 1e-20);
         if (!frozen)
             shapeDb[k] = juce::jmax(now, shapeDb[k] - 24 * frameDt);
@@ -876,12 +892,12 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
     // the scale follows the loudest speaker (falls back 3 dB per second): the shape always fills the circle,
     // quiet mixes as well as loud ones; 36 dB under the loudest is the middle
     double loudest = -120;
-    for (int k = 0; k < 5; k++)
+    for (int k = 0; k < ns; k++)
         loudest = juce::jmax(loudest, db[chan[k]]);
     if (!frozen)
         shapeTop = juce::jmax(loudest, shapeTop - 3 * frameDt);
     juce::Path shape;
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < ns; k++) {
         const float lr = r * (float)juce::jlimit(0.0, 1.0, (db[chan[k]] - shapeTop + 36) / 36);
         const float px = cx + std::sin(ang[k]) * lr, py = cy - std::cos(ang[k]) * lr;
         if (k == 0)
@@ -904,7 +920,7 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
         c.disc(cx + (float)lastVecX * r, cy - (float)lastVecY * r, 3.5f * usc);
     }
     // the speakers, their names and levels
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < ns; k++) {
         const float sx = cx + std::sin(ang[k]) * r, sy = cy - std::cos(ang[k]) * r;
         c.colour(th.panel);
         c.disc(sx, sy, 4 * usc);
@@ -921,9 +937,10 @@ void BinocularEditor::drawVectorscope(bn::Canvas& c) {
 
     // side panels: left / right and front / rear, each a value and a bar
     const float pw = 150 * usc;
-    const double left = an.channelPower[0] + an.channelPower[4], right = an.channelPower[1] + an.channelPower[5];
-    const double front = an.channelPower[0] + an.channelPower[1] + an.channelPower[2],
-                 rear = an.channelPower[4] + an.channelPower[5];
+    // (7.1: the rears count to their side and to the rear; in 5.1 channels 6 and 7 stay 0)
+    const auto& P = an.channelPower;
+    const double left = P[0] + P[4] + P[6], right = P[1] + P[5] + P[7];
+    const double front = P[0] + P[1] + P[2], rear = P[4] + P[5] + P[6] + P[7];
     for (int k = 0; k < 2; k++) {
         const float px = k == 0 ? dx + 26 * usc : dx + dw - 26 * usc - pw;
         const float py = cy - 34 * usc;
@@ -1013,7 +1030,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     button(c, tx, tby, 52 * usc, tbh, false, hover == hReport, "Report");
     // right: what to show, and in 5.1 the meter order
     const int nch = an.channels;
-    const bool filmOrder = nch == 6 && proc.get(bn::pMeterOrder) >= 0.5;
+    const bool filmOrder = nch >= 6 && proc.get(bn::pMeterOrder) >= 0.5;
     float rx = right;
     rx -= 52 * usc;
     addHit(hShowMeters, rx, tby, 52 * usc, tbh);
@@ -1025,7 +1042,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     rx -= 54 * usc;
     addHit(hShowSpec, rx, tby, 50 * usc, tbh);
     button(c, rx, tby, 50 * usc, tbh, showSpec, hover == hShowSpec, "Spec");
-    if (nch == 6 && showMeters) {
+    if (nch >= 6 && showMeters) {
         rx -= 58 * usc;
         orderBox = {rx, tby, 54 * usc, tbh};
         addHit(hMeterOrder, rx, tby, 54 * usc, tbh);
@@ -1232,7 +1249,8 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     // the meters: LUFS (M, S) on the graph's scale, then the peaks (true peak, dBFS) on their own
     const float unit = showGraph ? 1.0f : 1.0f;
     float mScale = 1.0f;
-    const float peakStep = nch == 6 ? 12 : 14, peakW = nch == 6 ? 7 : 9;
+    // 7.1 (2026-12-16): eight meters, a little wider apart than 5.1's so the three-letter names (Lss, Lrs) fit
+    const float peakStep = nch == 8 ? 15 : nch == 6 ? 12 : 14, peakW = nch >= 6 ? 7 : 9;
     const float blockW = 12 + 16 + 12 + 18 + (nch - 1) * peakStep + peakW + 26;  // units: M, gap, S, gap, peaks, scale
     float mx0;
     if (showMeters && showGraph)
@@ -1397,10 +1415,17 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         const float pw = peakW * usc * k, pstep = peakStep * usc * k;
         const float pspan = (nch - 1) * pstep + pw;
         c.colour(th.dim);
-        c.textC(fonts.caps, nch == 6 ? "PEAK dBTP" : "PEAK", px0 + pspan / 2, headY);
+        c.textC(fonts.caps, nch >= 6 ? "PEAK dBTP" : "PEAK", px0 + pspan / 2, headY);
         const bool frozen = proc.get(bn::pFreeze) >= 0.5;
-        static const char* chNames[6] = {"L", "R", "C", "LF", "Ls", "Rs"};
-        static const int itu[6] = {0, 1, 2, 3, 4, 5}, film[6] = {0, 2, 1, 4, 5, 3};
+        // the analyzer's channels: L R C LFE Ls Rs, in 7.1 L R C LFE Lss Rss Lrs Rrs; the order on screen:
+        //   ITU   L R C LFE Ls Rs            7.1: L R C LFE Lss Rss Lrs Rrs
+        //   Film  L C R Ls Rs LFE            7.1: L C R Lss Rss Lrs Rrs LFE (Pro Tools' film order)
+        static const char* chNames51[6] = {"L", "R", "C", "LF", "Ls", "Rs"};
+        static const char* chNames71[8] = {"L", "R", "C", "LF", "Lss", "Rss", "Lrs", "Rrs"};
+        static const int itu[8] = {0, 1, 2, 3, 4, 5, 6, 7}, film51[6] = {0, 2, 1, 4, 5, 3},
+                         film71[8] = {0, 2, 1, 4, 5, 6, 7, 3};
+        const char* const* chNames = nch == 8 ? chNames71 : chNames51;
+        const int* film = nch == 8 ? film71 : film51;
         for (int slot = 0; slot < nch; slot++) {
             const int ch = filmOrder ? film[slot] : itu[slot];
             const float v = an.peaks[(size_t)ch].exchange(0.0f);
@@ -1652,7 +1677,7 @@ void BinocularEditor::drawControls(bn::Canvas& c) {
     knob(c, hAveraging, ux(190) + std::floor(wp / 4), ky, kr, knobFraction(hAveraging), "Averaging", v3);
 
     // offset: info only, the audio is never moved
-    const bool surround = an.channels == 6;
+    const bool surround = an.channels >= 6;  // 5.1 and 7.1 (2026-12-16)
     const String first = surround ? "Lo" : "left";
     const String second = surround ? "Ro" : "right";
     const float ofx = ux(272) + std::floor(wp / 2), ofw = 140 * usc, ofy = uy(396 + ex), ofh = 46 * usc;
@@ -1773,11 +1798,14 @@ void BinocularEditor::drawList(bn::Canvas& c) {
             items.push_back({kStartNames[k], false, k == choice(bn::pTcStart)});
         owner = {tcBox.getRight() - 120 * usc, tcBox.getY(), 120 * usc, tcBox.getHeight()};
     } else if (listOpen == 6) {
-        // 5.1 meter order
-        items.push_back({"ITU   L R C LFE Ls Rs", false, choice(bn::pMeterOrder) == 0});
-        items.push_back({"Film   L C R Ls Rs LFE", false, choice(bn::pMeterOrder) == 1});
+        // 5.1 / 7.1 meter order
+        const bool seven = an.channels == 8;
+        items.push_back(
+            {seven ? "ITU   L R C LFE Lss Rss Lrs Rrs" : "ITU   L R C LFE Ls Rs", false, choice(bn::pMeterOrder) == 0});
+        items.push_back({seven ? "Film   L C R Lss Rss Lrs Rrs LFE" : "Film   L C R Ls Rs LFE", false,
+                         choice(bn::pMeterOrder) == 1});
         owner = orderBox;
-        lw = 150 * usc;
+        lw = (seven ? 200 : 150) * usc;
     } else {
         // 5.1 downmix
         for (int k = 0; k < 3; k++)
@@ -1889,7 +1917,7 @@ void BinocularEditor::drawHelp(bn::Canvas& c) {
     c.textL(fonts.small, "shows the history, as much time as set top left. Timecode measures by the DAW position.", x,
             y);
     y += 22 * usc;
-    c.textL(fonts.small, "On a 5.1 track Binocular switches to 5.1 by itself and measures the whole 5.1.", x, y);
+    c.textL(fonts.small, "On a 5.1 or 7.1 track Binocular switches by itself and measures all the channels.", x, y);
     y += 22 * usc;
     c.colour(th.muted);
     c.textL(fonts.small, "Move the mouse over any control: its explanation shows at the bottom left.", x, y);
@@ -2019,7 +2047,7 @@ void BinocularEditor::drawFooter(bn::Canvas& c) {
 void BinocularEditor::drawStatus(bn::Canvas& c) {
     const float x = ux(16), y = uy(483 + ex);
     const int view = (int)std::floor(proc.get(bn::pView) + 0.5);
-    const bool frozen = proc.get(bn::pFreeze) >= 0.5, dark = th.dark, surround = an.channels == 6;
+    const bool frozen = proc.get(bn::pFreeze) >= 0.5, dark = th.dark, surround = an.channels >= 6;  // 5.1 or 7.1
     const int measure = (int)std::floor(proc.get(bn::pMeasure) + 0.5);
     const bool selectivity = dragId == hSelectivity || (hover == hBands && altDown);
     String s;
@@ -2042,9 +2070,12 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
         s = frozen ? "Off: the meter shows its last picture. Click to switch it on."
                    : "On: the meter runs. Off keeps the last picture to read it. The audio always passes untouched.";
     else if (hv == hSurroundTag)
-        s = surround ? "5.1: Binocular found a 5.1 track and measures all six channels. On a stereo track it measures "
-                       "stereo."
-                     : "Stereo: Binocular found a stereo track. On a 5.1 track it switches to 5.1 by itself.";
+        s = an.channels == 8 ? "7.1: Binocular found a 7.1 track and measures all eight channels. On a stereo track it "
+                               "measures stereo."
+            : surround
+                ? "5.1: Binocular found a 5.1 track and measures all six channels. On a stereo track it measures "
+                  "stereo."
+                : "Stereo: Binocular found a stereo track. On a 5.1 or 7.1 track it switches by itself.";
     else if (hv == hTheme)
         s = dark ? "Dark mode. Click for light." : "Light mode. Click for dark.";
     else if (hv == hHelp)
@@ -2096,17 +2127,19 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hTabMono)
         s = "Mono loss: how many dB each band drops when the two sides are summed to mono.";
     else if (hv == hTabGonio)
-        s = surround ? "Goniometer: in 5.1 a vectorscope of all five speakers. Correlation stays below."
+        s = surround ? "Goniometer: in 5.1 and 7.1 a vectorscope of all the speakers. Correlation stays below."
                      : "Goniometer: the stereo image as a trace. Correlation stays below.";
     else if (hv == hTabLoud)
         s = "Loudness: momentary, short-term, integrated, range and true peak, with a graph of the history.";
     else if (hv == hGonio)
         s = "Upright line: mono. Lying flat: out of phase. Round cloud: wide and unrelated. Leaning: one side louder.";
     else if (hv == hBalance)
-        s = surround ? "Left / right: L and Ls against R and Rs."
-                     : "Balance: how much louder one side is than the other.";
+        s = an.channels == 8 ? "Left / right: L, Lss and Lrs against R, Rss and Rrs."
+            : surround       ? "Left / right: L and Ls against R and Rs."
+                             : "Balance: how much louder one side is than the other.";
     else if (hv == hFrontRear)
-        s = "Front / rear: L, C and R against Ls and Rs.";
+        s = an.channels == 8 ? "Front / rear: L, C and R against the four surrounds."
+                             : "Front / rear: L, C and R against Ls and Rs.";
     else if (hv == hVector)
         s = "Vectorscope: where the sound comes from. Blue shape: the level of each speaker. Trace: at the edge one "
             "speaker, in the middle all.";
@@ -2161,8 +2194,10 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hReading0 + 1)
         s = "Short-term: the loudness of the last 3 seconds. The S meter next to the graph shows it too.";
     else if (hv == hReading0 + 2)
-        s = verdictText[0] + (surround ? " Integrated: all of the 5.1, EBU R128 gates; surrounds +1.5 dB, no LFE."
-                                       : " Integrated: everything measured, with the EBU R128 gates.");
+        s = verdictText[0] + (an.channels == 8 ? " Integrated: all of the 7.1, EBU R128 gates; side surrounds +1.5 dB, "
+                                                 "rears 0 dB (ITU-R BS.1770), no LFE."
+                              : surround ? " Integrated: all of the 5.1, EBU R128 gates; surrounds +1.5 dB, no LFE."
+                                         : " Integrated: everything measured, with the EBU R128 gates.");
     else if (hv == hReading0 + 3)
         s = "Dialog: the loudness of the parts Binocular hears as dialog, and their share. Its own detector, close to "
             "Dolby's, not the same.";
@@ -2179,9 +2214,10 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hLoudScale)
         s = "Loudness scale: mouse wheel zooms (12 to 48 LU around the target). Double-click: 32 LU.";
     else if (hv == hPeaks)
-        s = surround ? "Peak meters: the six channels in dBFS, true peak. Red is above the target's limit."
-                     : "Peak meters: left and right in dBFS, true peak (also between the samples). Red is above the "
-                       "target's limit.";
+        s = an.channels == 8 ? "Peak meters: the eight channels in dBFS, true peak. Red is above the target's limit."
+            : surround       ? "Peak meters: the six channels in dBFS, true peak. Red is above the target's limit."
+                       : "Peak meters: left and right in dBFS, true peak (also between the samples). Red is above the "
+                         "target's limit.";
     else if (hv == hBandsArea && hoverBand >= 0) {
         // the band under the pointer: its frequency range and its readings
         const int b = hoverBand;
@@ -2211,8 +2247,9 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     } else if ((an.levelL > -100) != (an.levelR > -100))
         s = "Only one side carries signal, so there is nothing to compare.";
     else
-        s = view == 2 && surround ? "5.1 vectorscope: the five speakers around you, their levels as a shape, the trace "
-                                    "shows where the sound sits."
+        s = view == 2 && surround ? String(an.channels == 8 ? "7.1" : "5.1") +
+                                        " vectorscope: the speakers around you, their levels as a shape, the trace "
+                                        "shows where the sound sits."
             : view == 2 ? "Goniometer: the trace takes the color of the correlation. The bar below is the correlation "
                           "of the full signal."
             : view == 1 ? "Mono loss: 0 dB keeps its level in mono, -3 dB is two unrelated sides, deeper means the "
