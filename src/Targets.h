@@ -36,6 +36,8 @@ inline constexpr int kNumTargets = 11;
 // short-form the loudness range does not apply. The tolerance is the ±0.2 LU that s1 allows for file-based QC (the
 // R128 row keeps its ±0.5, it was not changed). A "Cinema" row was not added: cinema measures in Leq(m), not LUFS,
 // and there is no LUFS value for it that would not be made up (see the thread of 2026-12-16).
+// 2026-12-18: Bernd decided to leave the cinema profile out for now (no LUFS spec for cinema; trailers are measured
+// in Leq(m), TASA 85 dB). A Leq(m) measurement after ISO 21727 would be a separate step.
 // clang-format off
 inline constexpr Target kTargets[kNumTargets] = {
     { "EBU R128",           -23, 0.5, -1, false, false, false, 0, false, "-23 LUFS \xc2\xb1" "0.5 LU  \xc2\xb7  true peak -1 dBTP" },
