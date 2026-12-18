@@ -78,6 +78,30 @@ if(BN_UPDATE_TEST)
                         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
 
+# self-test of the speaker maps (which layouts are 5.1 / 7.1, where each speaker lands); 2026-12-16 with 7.1 support
+option(BN_LAYOUT_TEST "Build the channel layout self-test" OFF)
+if(BN_LAYOUT_TEST)
+  juce_add_console_app(BinocularLayoutTest)
+  target_sources(BinocularLayoutTest PRIVATE tests/layout.cpp)
+  target_include_directories(BinocularLayoutTest PRIVATE src)
+  target_compile_definitions(BinocularLayoutTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+  target_link_libraries(BinocularLayoutTest PRIVATE juce::juce_core juce::juce_audio_basics
+                        PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
+
+# the measuring itself, no JUCE needed (2026-12-16: before, these were only run by hand):
+#   BinocularEbuCheck     the loudness meter against the EBU test cases (Tech 3341 / 3342), plus 5.1 and 7.1
+#   BinocularDialogCheck  the dialog detector on synthetic speech, music and noise (tests/dialogcheck.cpp)
+option(BN_MEASURE_TEST "Build the loudness and dialog self-tests" OFF)
+if(BN_MEASURE_TEST)
+  foreach(t EbuCheck DialogCheck)
+    string(TOLOWER ${t} src)
+    add_executable(Binocular${t} tests/${src}.cpp src/Analyzer.cpp third_party/wdl/fft.c)
+    target_include_directories(Binocular${t} PRIVATE src third_party/wdl)
+    target_compile_definitions(Binocular${t} PRIVATE WDL_FFT_REALSIZE=8 _USE_MATH_DEFINES)
+  endforeach()
+endif()
+
 # self-test of the error log (crash notes, repeats, export without home paths, the support mail)
 option(BN_LOG_TEST "Build the error log self-test" OFF)
 if(BN_LOG_TEST)

@@ -6,7 +6,10 @@
 //    - the momentary and short-term maxima
 //    - EBU Tech 3342 cases 1-4: loudness range
 //    - true peak: a sweep of sines with random phase, and phase-locked sines (the hardest case for oversampling)
+//    - 7.1 (2026-12-16, with the 7.1 support): the channel weights (sides +1.5 dB, rears 0 dB after BS.1770-4/-5
+//      table 4), true peak in a rear channel, the 7.1 -> 5.1 -> Lo / Ro downmix and the vectorscope directions
 //  Cases 7 and 8 need the EBU's own recordings and are not part of it. Exits with 1 if anything fails.
+//  The GitHub build runs it before anything is released (2026-12-16; before, it was only run by hand).
 //
 //  Build and run, from the repository root:
 //    c++ -O2 -std=c++17 -DWDL_FFT_REALSIZE=8 -Isrc -Ithird_party/wdl \
@@ -32,19 +35,23 @@ struct Res {
 
 // Feeds a signal through a fresh analyzer and returns its readings. Either a list of 1 kHz segments (in both channels,
 // or in all five main channels for surround), or a custom generator that fills one sample of every channel.
+// nch: 2 (stereo), 6 (5.1) or 8 (7.1); 'surround' true means 5.1 unless nch says 8
 static Res run(double sr, const std::vector<Seg>& segs, bool surround,
-               std::function<void(double t, double* ch)> custom = nullptr, double total = 0) {
+               std::function<void(double t, double* ch)> custom = nullptr, double total = 0, int nchWanted = 0,
+               bn::Analyzer* keep = nullptr) {
     bn::Settings st;
     st.measure = 0;
-    st.surround = surround;
+    st.surround = surround || nchWanted >= 6;
+    st.sevenOne = nchWanted == 8;
     st.pair = 2;
     st.dmxCentre = st.dmxSurround = 0.7071;
     st.dmxLfe = 0;
-    bn::Analyzer a;
+    bn::Analyzer own;
+    bn::Analyzer& a = keep ? *keep : own;
     a.prepare(sr, st);
     bn::Transport tr;
     tr.playing = true;
-    const int nch = surround ? 6 : 2, bs = 480;
+    const int nch = st.sevenOne ? 8 : st.surround ? 6 : 2, bs = 480;
     std::vector<std::vector<float>> buf(nch, std::vector<float>(bs));
     double len = total;
     if (!custom) {
@@ -53,7 +60,7 @@ static Res run(double sr, const std::vector<Seg>& segs, bool surround,
             len += s.secs;
     }
     const long N = (long)std::llround(len * sr);
-    double ch[6];
+    double ch[8];
     for (long p = 0; p < N; p += bs) {
         const int n = (int)std::min<long>(bs, N - p);
         for (int i = 0; i < n; i++) {
@@ -70,7 +77,7 @@ static Res run(double sr, const std::vector<Seg>& segs, bool surround,
                     acc += s.secs;
                 }
                 const double v = std::pow(10, db / 20) * std::sin(2 * M_PI * 1000 * t);
-                for (int k = 0; k < 6; k++)
+                for (int k = 0; k < 8; k++)
                     ch[k] = v;
                 if (surround) {
                     ch[3] = 0;
@@ -79,7 +86,7 @@ static Res run(double sr, const std::vector<Seg>& segs, bool surround,
             for (int k = 0; k < nch; k++)
                 buf[k][i] = (float)ch[k];
         }
-        const float* ptr[6];
+        const float* ptr[8];
         for (int k = 0; k < nch; k++)
             ptr[k] = buf[k].data();
         a.process(ptr, n, st, tr);
@@ -129,6 +136,107 @@ int main() {
             },
             20);
         check("3341-6 I (5.0)", r.I, -23, .1, .1);
+
+        // ---- 7.1 (2026-12-16). Channels: L R C LFE Lss Rss Lrs Rrs.
+        // 3341-6 with the surrounds at the sides: the sides weigh +1.5 dB like 5.1's surrounds, so the same -23
+        r = run(
+            sr, {}, true,
+            [](double t, double* c) {
+                const double s = std::sin(2 * M_PI * 1000 * t);
+                for (int k = 0; k < 8; k++)
+                    c[k] = 0;
+                c[0] = c[1] = std::pow(10, -28.0 / 20) * s;
+                c[2] = std::pow(10, -24.0 / 20) * s;
+                c[4] = c[5] = std::pow(10, -30.0 / 20) * s;
+            },
+            20, 8);
+        check("7.1: 3341-6 with the sides (+1.5 dB)", r.I, -23, .1, .1);
+        // the same with the surrounds at the rears: they weigh 0 dB, so they must be 1.49 dB louder for the same -23
+        r = run(
+            sr, {}, true,
+            [](double t, double* c) {
+                const double s = std::sin(2 * M_PI * 1000 * t);
+                for (int k = 0; k < 8; k++)
+                    c[k] = 0;
+                c[0] = c[1] = std::pow(10, -28.0 / 20) * s;
+                c[2] = std::pow(10, -24.0 / 20) * s;
+                c[6] = c[7] = std::pow(10, (-30.0 + 10 * std::log10(1.41)) / 20) * s;
+            },
+            20, 8);
+        check("7.1: 3341-6 with the rears (0 dB)", r.I, -23, .1, .1);
+        // the LFE never counts, in 7.1 neither: a 60 Hz LFE at -6 dBFS next to the centre changes nothing
+        r = run(
+            sr, {}, true,
+            [](double t, double* c) {
+                for (int k = 0; k < 8; k++)
+                    c[k] = 0;
+                c[2] = std::pow(10, -23.0 / 20) * std::sin(2 * M_PI * 1000 * t);
+                c[3] = 0.5 * std::sin(2 * M_PI * 60 * t);
+            },
+            20, 8);
+        // (a sine in one channel only: -23 dBFS reads -26 LUFS; the EBU cases put it in two channels for -23)
+        check("7.1: C alone -23 dBFS, loud LFE (LUFS)", r.I, -26, .1, .1);
+        // true peak in a rear channel alone (fs/4, 45 degrees: the samples miss the top by 3 dB)
+        r = run(
+            sr, {}, true,
+            [&](double t, double* c) {
+                for (int k = 0; k < 8; k++)
+                    c[k] = 0;
+                const double fade = t < 0.05 ? 0.5 - 0.5 * std::cos(M_PI * t / 0.05) : 1;
+                c[7] = fade * 0.5 * std::sin(2 * M_PI * sr / 4 * t + M_PI / 4);
+            },
+            1, 8);
+        check("7.1: TP in Rrs alone (amplitude -6.02)", r.TP, -6.02, .4, .2);
+        // the downmix: 7.1 folds to 5.1 (Ls = 0.707 Lss + 0.707 Lrs), then Lo = L + 0.707 C + 0.707 Ls.
+        // A sine in Lss alone reaches Lo at 0.5 = -6.02 dB, in 5.1 a sine in Ls at 0.707 = -3.01 dB.
+        {
+            bn::Analyzer a71, a51;
+            auto one = [](int chan) {
+                return [chan](double t, double* c) {
+                    for (int k = 0; k < 8; k++)
+                        c[k] = 0;
+                    c[chan] = std::sin(2 * M_PI * 1000 * t);
+                };
+            };
+            run(sr, {}, true, one(4), 2, 8, &a71);
+            run(sr, {}, true, one(4), 2, 6, &a51);
+            // levelL: power of Lo in dB; a full-scale sine has a power of 0.5 = -3.01 dB
+            check("7.1 downmix: Lss into Lo (dB)", a71.levelL + 3.0103, -6.02, .1, .1);
+            check("5.1 downmix: Ls into Lo (dB)", a51.levelL + 3.0103, -3.01, .1, .1);
+            check("7.1 downmix: Lss not in Ro (dB, under -100)", a71.levelR, -200, 100, 100);
+            // a sine in Lrs and Rrs alike: Lo = Ro, the correlation +1
+            bn::Analyzer ar;
+            run(
+                sr, {}, true,
+                [](double t, double* c) {
+                    for (int k = 0; k < 8; k++)
+                        c[k] = 0;
+                    c[6] = c[7] = std::sin(2 * M_PI * 1000 * t);
+                },
+                2, 8, &ar);
+            check("7.1 downmix: Lrs = Rrs gives correlation +1", ar.total, 1, .01, .01);
+        }
+        // the vectorscope: one speaker alone points at its angle (Lss -90, Lrs -135, Rrs +135 degrees)
+        for (int chan : {4, 6, 7}) {
+            bn::Analyzer av;
+            run(
+                sr, {}, true,
+                [chan](double t, double* c) {
+                    for (int k = 0; k < 8; k++)
+                        c[k] = 0;
+                    c[chan] = 0.5 * std::sin(2 * M_PI * 1000 * t);
+                },
+                0.5, 8, &av);
+            const int w = (av.vecWrite.load() - 1 + bn::Analyzer::kVecSize) & (bn::Analyzer::kVecSize - 1);
+            const double deg = std::atan2(av.vecX[(size_t)w], av.vecY[(size_t)w]) * 180 / M_PI;
+            const double want = chan == 4 ? -90 : chan == 6 ? -135 : 135;
+            char name[64];
+            std::snprintf(name, sizeof name, "7.1 vectorscope: %s alone (degrees)",
+                          chan == 4   ? "Lss"
+                          : chan == 6 ? "Lrs"
+                                      : "Rrs");
+            check(name, deg, want, 1, 1);
+        }
         // momentary / short-term max: 1 kHz -20 dBFS bursts (as in 3341 cases 9-12, simplified): one 3 s burst in -60
         // dBFS
         r = run(sr, {{5, -60}, {3, -20}, {5, -60}}, false);
