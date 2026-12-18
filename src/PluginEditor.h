@@ -137,7 +137,10 @@ private:
         hPlay0 = 107,           // 107 .. 108: on DAW play: go on, new measurement
         hControlsToggle = 109,  // shows or hides the controls
         hPausedTag = 110,       // the "Paused" / "Held" tag in the strip
-        hBarI = 111             // 2026-12-18: the integrated bar (111 was free between the two blocks)
+        hBarI = 111,            // 2026-12-18: the integrated bar (111 was free between the two blocks)
+        hSpecLight = 140,       // 2026-12-18: the spec traffic light in the readings strip (after the list block)
+        hBarToggleS = 141,      // settings: the short-term bar on / off
+        hBarToggleI = 142       // settings: the integrated bar on / off
     };
 
     static constexpr int kListItems = 20;  // room for 20 entries per list
@@ -255,7 +258,9 @@ private:
     juce::String verdictText[3];  // the loudness verdict (integrated, true peak, range), shown on hover
     juce::uint32 verdictColour[3]{};
     juce::String verdictHead, verdictShort;  // for the strip: "On target", "+0.3 LU"
-    bool useDialogNow = false;               // the target judges the dialog, and enough dialog was found
+    bool useDialogNow = false;
+    bn::Light specLight = bn::Light::none;  // the strip's spec lamp, for the status line               // the target
+                                            // judges the dialog, and enough dialog was found
     bool helpOpen = false, settingsOpen = false;
     int listOpen = 0;  // 1: history span, 2: measure, 3: target, 4: timecode, 5: downmix, 6: 5.1 meter order
     juce::Rectangle<float> spanBox, measureBox, targetBox, tcBox, downmixBox, orderBox;

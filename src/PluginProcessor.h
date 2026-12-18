@@ -97,7 +97,9 @@ private:
 
     // the host parameters, indexed by their number (1 .. kNumParams; 0 and removed numbers stay empty)
 
-    static constexpr int kMaxParam = 32;
+    // room for the parameter numbers 1 .. 47 (2026-12-18: was 32, which the integrated / short-term bar switches,
+    // numbers 31 and 32, reached: number 32 would have been written past the end)
+    static constexpr int kMaxParam = 48;
     juce::AudioParameterFloat* params[kMaxParam]{};
     std::vector<double> silence;      // zeros for a channel the host does not send
     juce::CriticalSection trackLock;  // the host may set the track name on any thread

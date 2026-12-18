@@ -25,7 +25,8 @@ struct Shot {
     int controls;   // 0 shown, 1 hidden
     int w, h;       // window size in pixels
     bool surround;  // 5.1 track
-    int overlay;    // 0 none, 1 help, 2 settings, 3 paused (the power button off)
+    int overlay;    // 0 none, 1 help, 2 settings, 3 paused (the power button off),
+                    // 4 loudness bars M and I only (2026-12-18)
 };
 
 // a few seconds of test audio: two tones in phase, one out of phase, a little noise; 5.1 adds centre dialog-like tones
@@ -95,6 +96,7 @@ int main(int argc, char** argv) {
         { "vector-51-dark",       2, 0, 0, 0, 680, 520, true,  0 },
         { "corr-51-collapsed",    0, 0, 0, 1, 680, 520, true,  0 },
         { "corr-paused",          0, 0, 0, 1, 680, 520, false, 3 },
+        { "loud-bars-mi",         3, 0, 0, 0, 680, 520, false, 4 },
         { "loud-wide",            3, 0, 0, 0, 1100, 520, false, 0 },
     };
     // clang-format on
@@ -128,6 +130,8 @@ int main(int argc, char** argv) {
             be->showOverlayForScreenshot(s.overlay < 3 ? s.overlay : 0);
         if (s.overlay == 3)
             p.set(bn::pFreeze, 1);
+        if (s.overlay == 4)
+            p.set(bn::pMeterS, 0);
 
         // two frames: the first fills the layout and the hit areas, the second draws with them; the goniometer
         // afterglow needs a few more

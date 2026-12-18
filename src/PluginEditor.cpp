@@ -537,6 +537,41 @@ void BinocularEditor::drawStrip(bn::Canvas& c) {
     c.textR(fonts.valueSmall, detail, right, valueY + 1 * usc);
     c.colour(th.dim);
     c.textR(fonts.tiny, tg.name, right - vw - 18 * usc, labelY + 1 * usc);
+
+    // ---- the spec traffic light, left of the verdict: the whole check of the loudness page in one lamp
+    // 2026-12-18 (Bernd: "improve the interface further"; the place was kept free for it on 2026-12-16): the verdict
+    // judges the programme loudness only; the lamp adds true peak, range and the spec's maxima (bn::checkSpec, the
+    // same rules as the spec panel and the report), so a red true peak is seen on every page too. Three small lamps
+    // like a traffic light, only the one that applies lit, read without colour as well (its position).
+    // Rejected: one coloured dot (with red-green colour blindness only its position tells), and the light's name in
+    // words (the verdict next to it is already words).
+    {
+        const bn::SpecResult spec = bn::checkSpec(an, tg);
+        const float lx = right - vw - 18 * usc - bn::Canvas::width(fonts.tiny, tg.name) - 26 * usc;
+        const float ly = y + h / 2, r = 3.6f * usc, step = 9.5f * usc;
+        const bn::Light lit = spec.overall;
+        addHit(hSpecLight, lx - 2 * r - 6 * usc, y, 3 * step + 12 * usc, h);
+        c.colour(th.panel2);
+        c.box(lx - 2 * step - r - 4 * usc, ly - r - 4 * usc, 2 * step + 2 * r + 8 * usc, 2 * r + 8 * usc, r + 4 * usc);
+        c.colour(th.line);
+        c.frame(lx - 2 * step - r - 4 * usc, ly - r - 4 * usc, 2 * step + 2 * r + 8 * usc, 2 * r + 8 * usc,
+                r + 4 * usc);
+        const bn::Light order[3] = {bn::Light::red, bn::Light::amber, bn::Light::green};
+        const juce::uint32 cols[3] = {th.red, th.warn, th.mint};
+        for (int k = 0; k < 3; k++) {
+            const float cx = lx - (2 - k) * step;
+            if (lit == order[k]) {
+                c.colour(cols[k]);
+                c.disc(cx, ly, r);
+            } else {
+                c.colour(th.dim, 0.35f);
+                c.disc(cx, ly, r * 0.7f);
+            }
+        }
+        c.colour(hover == hSpecLight ? th.text : th.dim);
+        c.textR(fonts.caps, "SPEC", lx - 2 * step - r - 10 * usc, ly);
+        specLight = lit;
+    }
 }
 
 // =====================================================================================================================
@@ -1382,7 +1417,14 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     float mScale = 1.0f;
     // 7.1 (2026-12-16): eight meters, a little wider apart than 5.1's so the three-letter names (Lss, Lrs) fit
     const float peakStep = nch == 8 ? 15 : nch == 6 ? 12 : 14, peakW = nch >= 6 ? 7 : 9;
-    const float blockW = 12 + 16 + 12 + 18 + (nch - 1) * peakStep + peakW + 26;  // units: M, gap, S, gap, peaks, scale
+    // the loudness bars: M always, S and I as chosen (2026-12-18, Bernd's wish "integrated also as a vertical bar,
+    // on by default; short-term optional"). Integrated as a bar shows at a glance how far the whole mix sits from
+    // the target line while M and S move around it. Rejected: an integrated line across the M and S bars (it hides
+    // under their tops exactly when they are on target, the moment one wants to compare).
+    const bool barS = proc.get(bn::pMeterS) >= 0.5, barI = proc.get(bn::pMeterI) >= 0.5;
+    const int nLu = 1 + (barS ? 1 : 0) + (barI ? 1 : 0);
+    const float luW = nLu * 12.0f + (nLu - 1) * 16.0f;                  // units: the loudness bars and their gaps
+    const float blockW = luW + 18 + (nch - 1) * peakStep + peakW + 26;  // units: loudness bars, gap, peaks, scale
     float mx0;
     if (showMeters && showGraph)
         mx0 = right - blockW * usc;
@@ -1516,12 +1558,19 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
         const float k = mScale;
         const float mw = 12 * usc * k;
         const float headY = cy0 - 8 * usc;
-        // M and S
+        // M, then S and I if shown
         c.colour(th.dim);
-        c.textC(fonts.caps, "LUFS", mx0 + (12 + 8) * usc * k, headY);
-        for (int m = 0; m < 2; m++) {
-            const float x = mx0 + m * 28 * usc * k;
-            const double v = m == 0 ? an.momentary : an.shortTerm;
+        c.textC(fonts.caps, "LUFS", mx0 + luW / 2 * usc * k, headY);
+        int kinds[3] = {0, 0, 0}, nb = 0;  // 0 momentary, 1 short-term, 2 integrated
+        kinds[nb++] = 0;
+        if (barS)
+            kinds[nb++] = 1;
+        if (barI)
+            kinds[nb++] = 2;
+        for (int b = 0; b < nb; b++) {
+            const int m = kinds[b];
+            const float x = mx0 + b * 28 * usc * k;
+            const double v = m == 0 ? an.momentary : m == 1 ? an.shortTerm : an.integrated;
             c.colour(th.panel2);
             c.box(x, cy0, mw, gh, 3 * usc);
             if (!th.dark) {
@@ -1530,7 +1579,12 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             }
             if (v > lo) {
                 const float my = map(v);
-                c.colour(th.loudness(v, target, colourTol), live ? 1.0f : 0.5f);
+                // integrated takes the verdict's color (dialog-gated targets judge the dialog, so it is neutral then)
+                // and stays at full strength when the DAW stops: it is the result of the measurement, not a live value
+                if (m == 2)
+                    c.colour(cinema || useDialog ? th.blue : verdictColour[0]);
+                else
+                    c.colour(th.loudness(v, target, colourTol), live ? 1.0f : 0.5f);
                 c.box(x, my, mw, cy1 - my, 3 * usc);
             }
             if (!cinema) {  // no LUFS target for cinema (2026-12-18)
@@ -1538,11 +1592,11 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
                 c.rect(x - 1 * usc, map(target) - 0.7f * usc, mw + 2 * usc, juce::jmax(c.hair, 1.4f * usc));
             }
             c.colour(th.dim);
-            c.textC(fonts.meter, m == 0 ? "M" : "S", x + mw / 2, cy1 + 10 * usc);
-            addHit(hReading0 + m, x - 3 * usc, cy0, mw + 6 * usc, gh);
+            c.textC(fonts.meter, m == 0 ? "M" : m == 1 ? "S" : "I", x + mw / 2, cy1 + 10 * usc);
+            addHit(m == 2 ? (int)hBarI : hReading0 + m, x - 3 * usc, cy0, mw + 6 * usc, gh);
         }
         // peaks: what came since the last frame, falling back 20 dB per second, the highest held for 2 s
-        const float px0 = mx0 + (12 + 16 + 12 + 18) * usc * k;
+        const float px0 = mx0 + (luW + 18) * usc * k;
         const float pw = peakW * usc * k, pstep = peakStep * usc * k;
         const float pspan = (nch - 1) * pstep + pw;
         c.colour(th.dim);
@@ -2127,7 +2181,8 @@ void BinocularEditor::drawSettings(bn::Canvas& c) {
     if (!settingsOpen)
         return;
     const float dw = (648 + wx) * usc, dh = (418 + ex) * usc;
-    const float pw = juce::jmin(560 * usc, dw - 24 * usc), ph = juce::jmin(262 * usc, dh - 16 * usc);
+    // 296 units high since 2026-12-18 (one more row: the loudness bars)
+    const float pw = juce::jmin(560 * usc, dw - 24 * usc), ph = juce::jmin(296 * usc, dh - 16 * usc);
     const float px = ux(16) + (dw - pw) / 2, py = uy(52) + (dh - ph) / 2;
     addHit(hSettingsPanel, px, py, pw, ph);
     c.colour(th.panel2);
@@ -2183,6 +2238,21 @@ void BinocularEditor::drawSettings(bn::Canvas& c) {
     static const char* playNames[2] = {"Go on", "New measurement"};
     row("When the DAW plays");
     segmented(c, hPlay0, cx, y, playNames, 2, choice(bn::pOnPlay));
+    y += 34 * usc;
+
+    // the loudness bars next to the graph: M always, S and I each on or off (2026-12-18, Bernd's wish). Two
+    // separate switches rather than one choice, because both may be on or off.
+    row("Loudness bars");
+    {
+        const float bw = 92 * usc, bh = 22 * usc;
+        const bool s1 = proc.get(bn::pMeterS) >= 0.5, i1 = proc.get(bn::pMeterI) >= 0.5;
+        addHit(hBarToggleS, cx, y - bh / 2, bw, bh);
+        button(c, cx, y - bh / 2, bw, bh, s1, hover == hBarToggleS, "Short-term");
+        addHit(hBarToggleI, cx + bw + 8 * usc, y - bh / 2, bw, bh);
+        button(c, cx + bw + 8 * usc, y - bh / 2, bw, bh, i1, hover == hBarToggleI, "Integrated");
+        c.colour(th.dim);
+        c.textL(fonts.note, "Momentary is always shown", cx + 2 * bw + 22 * usc, y);
+    }
     y += 34 * usc;
 
     // the keys, as a reminder
@@ -2519,6 +2589,20 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
     else if (hv == hPlay0 + 1)
         s = "When the DAW starts, a new loudness measurement begins (not in Timecode mode, which replaces by "
             "position).";
+    else if (hv == hBarI)
+        s = "Integrated: everything measured since the last reset, on the same scale as M and S. Hide it in the "
+            "settings.";
+    else if (hv == hBarToggleS)
+        s = "Short-term bar next to the graph: on or off.";
+    else if (hv == hBarToggleI)
+        s = "Integrated bar next to the graph: on or off. It shows how far the whole mix sits from the target line.";
+    else if (hv == hSpecLight)
+        s = String("Spec check: ") +
+            (specLight == bn::Light::green   ? "everything meets the target."
+             : specLight == bn::Light::amber ? "something to check (amber)."
+             : specLight == bn::Light::red   ? "something is outside the target (red)."
+                                             : "nothing measured yet.") +
+            " Click for the spec check on the loudness page.";
     else if (hv == hControlsToggle)
         s = controlsShown() ? "Hide the controls: more room for the display. Key: C." : "Show the controls. Key: C.";
     else if (hv == hMeasure || (listOpen == 2 && hv >= hListItem0 && hv <= hListItem0 + 2))
@@ -2712,6 +2796,18 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         break;
     case hControlsToggle:
         proc.set(bn::pControls, controlsShown() ? 1 : 0);
+        break;
+    case hBarToggleS:
+        proc.set(bn::pMeterS, proc.get(bn::pMeterS) >= 0.5 ? 0 : 1);
+        break;
+    case hBarToggleI:
+        proc.set(bn::pMeterI, proc.get(bn::pMeterI) >= 0.5 ? 0 : 1);
+        break;
+    case hSpecLight:
+        // the lamp leads to the loudness page with its spec panel open
+        proc.set(bn::pView, 3);
+        if (proc.get(bn::pShowSpec) < 0.5)
+            proc.set(bn::pShowSpec, 1);
         break;
     case hStrip0:
     case hStrip0 + 1:
