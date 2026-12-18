@@ -125,12 +125,13 @@ private:
         hMarker0 = 160,   // 160 ...: the outlier markers of the whole-mix graph
 
         // 2026-12-16 (Bernd's wish: GUI and usability)
-        hStrip0 = 90,           // 90 .. 92: momentary, short-term, integrated in the readings strip
-        hVerdict = 93,          // the verdict at the right of the strip (room for the target traffic light)
-        hSettings = 94,         // the gear in the header
-        hSettingsPanel = 95,    // the settings panel
-        hSettingsClose = 96,    // its x
-        hSize0 = 97,            // 97 .. 99: window size small, medium, large
+        hStrip0 = 90,         // 90 .. 92: momentary, short-term, integrated in the readings strip
+        hVerdict = 93,        // the verdict at the right of the strip (room for the target traffic light)
+        hSettings = 94,       // the gear in the header
+        hSettingsPanel = 95,  // the settings panel
+        hSettingsClose = 96,  // its x
+        // 97 .. 99: the window sizes until 2026-12-18; they moved to 144 .. 147 when XL made them four
+        hSize0 = 144,           // 144 .. 147: window size small, medium, large, extra large
         hLook0 = 100,           // 100 .. 102: standard, high contrast, dark room
         hColor0 = 103,          // 103 .. 104: standard, colorblind-safe colors
         hStop0 = 105,           // 105 .. 106: on DAW stop: keep running, hold the picture
@@ -179,7 +180,10 @@ private:
     void drawHelp(bn::Canvas& c);                            // the help panel
     void drawSettings(bn::Canvas& c);                        // the settings panel: size, look, colors, transport, keys
     void controlsToggle(bn::Canvas& c, float cx, float cy);  // the small chevron that shows or hides the controls
-    void segmented(bn::Canvas& c, int id0, float x, float y, const char* const* labels, int n, int on);  // a choice
+    // a choice of 2 to 4 as joined buttons; bit k of disabled greys entry k out (it cannot be picked)
+    void segmented(bn::Canvas& c, int id0, float x, float y, const char* const* labels, int n, int on,
+                   int disabled = 0);
+    bool sizeFits(int k) const;  // window size preset k fits on the screen the window is on
 
     bool controlsShown() const { return proc.get(bn::pControls) < 0.5; }
 

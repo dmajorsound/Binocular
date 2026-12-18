@@ -284,14 +284,16 @@ void BinocularProcessor::setStateInformation(const void* data, int size) {
         is.readFloat();
     if (!is.isExhausted() && is.readInt() == 0x455A4953) {
         const int w = is.readInt(), h = is.readInt();
-        if (w >= 340 && w <= 4000 && h >= 260 && h <= 3000) {  // only a plausible size
+        // only a plausible size; 340 x 260 stays accepted, so projects saved before 2026-12-18 (when the smallest
+        // window was half the base) still load: the editor raises such a size to its new minimum (510 x 390)
+        if (w >= 340 && w <= 4000 && h >= 260 && h <= 3000) {
             editorW = w;
             editorH = h;
             if (auto* ed = getActiveEditor()) {  // a project loaded while the window is open
                 juce::Component::SafePointer<juce::AudioProcessorEditor> sp(ed);
                 juce::MessageManager::callAsync([sp, w, h] {
                     if (sp != nullptr)
-                        sp->setSize(w, h);
+                        sp->setSize(juce::jmax(510, w), juce::jmax(390, h));  // the editor's smallest size
                 });
             }
         }

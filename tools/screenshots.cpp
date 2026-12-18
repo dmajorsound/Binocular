@@ -97,6 +97,16 @@ int main(int argc, char** argv) {
         { "corr-51-collapsed",    0, 0, 0, 1, 680, 520, true,  0 },
         { "corr-paused",          0, 0, 0, 1, 680, 520, false, 3 },
         { "loud-bars-mi",         3, 0, 0, 0, 680, 520, false, 4 },
+        // extreme sizes (2026-12-18, Bernd: "better scalability")
+        { "x-min-loud",           3, 0, 0, 0, 510, 390, false, 0 },
+        { "x-xl-settings",        0, 0, 0, 0, 1360, 1040, false, 2 },
+        { "x-tall-corr",          0, 0, 0, 0, 440, 820, false, 0 },
+        { "x-tall-loud",          3, 0, 0, 0, 440, 820, false, 0 },
+        { "x-wide-corr",          0, 0, 0, 0, 1500, 520, false, 0 },
+        { "x-wide-gonio",         2, 0, 0, 0, 1500, 520, false, 0 },
+        { "x-huge-loud",          3, 0, 0, 0, 1800, 1300, false, 0 },
+        { "x-huge-settings",      0, 0, 0, 0, 1800, 1300, false, 2 },
+        { "x-small-help",         0, 0, 0, 0, 510, 390, false, 1 },
         { "loud-wide",            3, 0, 0, 0, 1100, 520, false, 0 },
     };
     // clang-format on

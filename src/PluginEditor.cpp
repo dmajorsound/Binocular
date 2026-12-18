@@ -66,25 +66,33 @@ juce::Font bn::Fonts::make(const char* face, float em) {
 }
 
 // every font of the window at the current scale (sizes in layout units; see Look.h)
+//
+// The smallest texts (scales, meter names, small capitals, notes) never go below 6.5 pixels. 2026-12-18 (Bernd:
+// "better scalability"): at the Small size (0.75) they came out at 5 to 6 pixels, hard to read on a screen without
+// Retina. 6.5 keeps them readable and still fits their places (checked on every page at Small; at Medium and above
+// the floor does nothing). Rejected: a larger floor (labels of the meter scales would meet their neighbors).
 void bn::Fonts::set(float usc) {
+    const auto atLeast = [usc](float units) {
+        return juce::jmax(6.5f, units * usc);
+    };
     title = make("Mulish Bold", 17 * usc);
     body = make("Mulish", 9.5f * usc);
-    axis = make("Red Hat Mono", 7.5f * usc);
+    axis = make("Red Hat Mono", atLeast(7.5f));
     valueSmall = make("Red Hat Mono SemiBold", 10 * usc);
     value = make("Red Hat Mono SemiBold", 13 * usc);
     tabOn = make("Mulish SemiBold", 9.5f * usc);
     label = make("Mulish SemiBold", 9 * usc);
-    note = make("Mulish", 8.5f * usc);
+    note = make("Mulish", atLeast(8.5f));
     small = make("Mulish", 9 * usc);
-    tiny = make("Mulish", 8 * usc);
+    tiny = make("Mulish", atLeast(8));
     knobValue = make("Red Hat Mono", 9.5f * usc);
     helpTitle = make("Mulish Bold", 14 * usc);
     help = make("Mulish SemiBold", 11 * usc);
-    meter = make("Red Hat Mono", 7 * usc);
+    meter = make("Red Hat Mono", atLeast(7));
     valueTiny = make("Red Hat Mono SemiBold", 9 * usc);
     valueHuge = make("Red Hat Mono SemiBold", 27 * usc);
     valueLarge = make("Red Hat Mono SemiBold", 20 * usc);
-    caps = make("Mulish SemiBold", 7.5f * usc);
+    caps = make("Mulish SemiBold", atLeast(7.5f));
     caps.setExtraKerningFactor(0.12f);
 }
 
@@ -150,14 +158,25 @@ static const char* kMeasureNames[3] = {"Always", "Playback", "Timecode"};
 //  Window
 // =====================================================================================================================
 
+// The window size presets (Settings, Window size): 0.75, 1, 1.5 and 2 times the 680 x 520 base, so every text and
+// line keeps its proportions exactly. XL added 2026-12-18 (Bernd: "better scalability"; the idea of S / M / L / XL
+// sizes was in the concept notes since 2026-12-10): for a large screen at the mixing position or a 4K monitor.
+static const int kSizes[4][2] = {{510, 390}, {680, 520}, {1020, 780}, {1360, 1040}};
+static const int kMinW = 510, kMinH = 390;
+
 // The window opens with the size it had last (in this project, or else in this session) and starts the update check.
 BinocularEditor::BinocularEditor(BinocularProcessor& p) : AudioProcessorEditor(&p), proc(p), an(p.analyzer) {
     an.displays++;  // the bands, goniometer and vectorscope run while a window is open
     setOpaque(true);
     setWantsKeyboardFocus(true);
     setResizable(true, true);
-    setResizeLimits(340, 260, 4000, 3000);
-    setSize(juce::jlimit(340, 4000, p.editorW.load()), juce::jlimit(260, 3000, p.editorH.load()));
+    // The smallest window is the Small size, 510 x 390 (0.75 of the base). 2026-12-18 (Bernd: "better
+    // scalability"): before, the window went down to 340 x 260, half the base; there every text was 4 to 5 pixels
+    // high and nothing could be read. Rejected: a separate compact layout for tiny windows (a second layout of every
+    // page to keep free of overlaps, for a size nobody can read anyway). Projects saved with a smaller window open
+    // at this size.
+    setResizeLimits(kMinW, kMinH, 4000, 3000);
+    setSize(juce::jlimit(kMinW, 4000, p.editorW.load()), juce::jlimit(kMinH, 3000, p.editorH.load()));
     sizeReady = true;
     bn::updateCheckStart();  // once per host session, in the background
     startTimerHz(60);
@@ -2207,17 +2226,19 @@ void BinocularEditor::drawSettings(bn::Canvas& c) {
         return (int)std::floor(proc.get(number) + 0.5);
     };
 
-    // window size: which preset the window has now (none while dragged to another size)
-    static const int sizes[3][2] = {{510, 390}, {680, 520}, {1020, 780}};
-    int sizeOn = -1;
-    for (int k = 0; k < 3; k++)
-        if (std::abs(getWidth() - sizes[k][0]) <= 2 && std::abs(getHeight() - sizes[k][1]) <= 2)
+    // window size: which preset the window has now (none while dragged to another size); a preset larger than the
+    // screen is greyed out (2026-12-18: XL does not fit on a laptop, and a window larger than the screen hides its
+    // own corner, so it could not be made smaller again by dragging)
+    int sizeOn = -1, sizeOff = 0;
+    for (int k = 0; k < 4; k++) {
+        if (std::abs(getWidth() - kSizes[k][0]) <= 2 && std::abs(getHeight() - kSizes[k][1]) <= 2)
             sizeOn = k;
-    static const char* sizeNames[3] = {"Small", "Medium", "Large"};
+        if (!sizeFits(k))
+            sizeOff |= 1 << k;
+    }
+    static const char* sizeNames[4] = {"Small", "Medium", "Large", "XL"};
     row("Window size");
-    segmented(c, hSize0, cx, y, sizeNames, 3, sizeOn);
-    c.colour(th.dim);
-    c.textL(fonts.note, "or drag the corner", cx + 3 * 92 * usc + 14 * usc, y);
+    segmented(c, hSize0, cx, y, sizeNames, 4, sizeOn, sizeOff);
     y += 34 * usc;
 
     static const char* lookNames[3] = {"Standard", "High contrast", "Dark room"};
@@ -2263,14 +2284,20 @@ void BinocularEditor::drawSettings(bn::Canvas& c) {
 
 // A choice of 2 or 3 as one row of joined buttons (like the page tabs): the one that is on is filled with the accent.
 // The ids are id0, id0 + 1, ... in the order of the labels; on = -1: none is on.
-void BinocularEditor::segmented(bn::Canvas& c, int id0, float x, float y, const char* const* labels, int n, int on) {
-    const float bw = 92 * usc, bh = 22 * usc;
+void BinocularEditor::segmented(bn::Canvas& c, int id0, float x, float y, const char* const* labels, int n, int on,
+                                int disabled) {
+    const float bw = (n >= 4 ? 84 : 92) * usc, bh = 22 * usc;  // four entries a little narrower, so they fit
     c.colour(th.panel);
     c.box(x, y - bh / 2 - 2 * usc, n * bw + 4 * usc, bh + 4 * usc, (bh + 4 * usc) / 2);
     c.colour(th.line);
     c.frame(x, y - bh / 2 - 2 * usc, n * bw + 4 * usc, bh + 4 * usc, (bh + 4 * usc) / 2);
     for (int k = 0; k < n; k++) {
         const float sx = x + 2 * usc + k * bw;
+        if (disabled & (1 << k)) {
+            c.colour(th.dim, 0.6f);
+            c.textC(fonts.small, labels[k], sx + bw / 2, y);
+            continue;  // no hit area: it cannot be picked
+        }
         addHit(id0 + k, sx, y - bh / 2, bw, bh);
         if (k == on) {
             c.colour(th.accent);
@@ -2286,6 +2313,15 @@ void BinocularEditor::segmented(bn::Canvas& c, int id0, float x, float y, const 
             c.textC(fonts.small, labels[k], sx + bw / 2, y);
         }
     }
+}
+
+// Whether window size preset k fits inside the usable area of the screen the window is on (with room for the host's
+// title bar). Without a screen (the screenshot tool) every size fits.
+bool BinocularEditor::sizeFits(int k) const {
+    const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+    if (d == nullptr)
+        return true;
+    return kSizes[k][0] <= d->userArea.getWidth() && kSizes[k][1] + 60 <= d->userArea.getHeight();
 }
 
 // The chevron that folds the controls away (pointing up) or opens them again (pointing down), at (cx, cy).
@@ -2569,10 +2605,11 @@ void BinocularEditor::drawStatus(bn::Canvas& c) {
         s = "Close the settings.";
     else if (hv == hSettingsPanel)
         s = "Esc or the x closes the settings.";
-    else if (hv >= hSize0 && hv <= hSize0 + 2)
-        s = String(hv == hSize0       ? "Small: 510 x 390, for a laptop next to the DAW."
+    else if (hv >= hSize0 && hv <= hSize0 + 3)
+        s = String(hv == hSize0       ? "Small: 510 x 390, for a laptop next to the DAW (the smallest size)."
                    : hv == hSize0 + 1 ? "Medium: 680 x 520, the standard size."
-                                      : "Large: 1020 x 780, readable from the mixing position.") +
+                   : hv == hSize0 + 2 ? "Large: 1020 x 780, readable from the mixing position."
+                                      : "XL: 1360 x 1040, for a large screen or a 4K monitor.") +
             " Dragging the corner gives any size between.";
     else if (hv == hLook0)
         s = "Standard: the calm look, dark or light (the moon or sun in the header).";
@@ -2770,11 +2807,11 @@ void BinocularEditor::mouseDown(const juce::MouseEvent& e) {
         break;
     case hSize0:
     case hSize0 + 1:
-    case hSize0 + 2: {
-        // the window sizes: 0.75, 1 and 1.5 times the base. 2026-12-16 (Bernd's wish: "for mixer screens and
-        // laptops"): one click instead of dragging the corner to a size that fits. Free resizing stays.
-        static const int sizes[3][2] = {{510, 390}, {680, 520}, {1020, 780}};
-        setSize(sizes[id - hSize0][0], sizes[id - hSize0][1]);
+    case hSize0 + 2:
+    case hSize0 + 3: {
+        // the window sizes (kSizes). 2026-12-16 (Bernd's wish: "for mixer screens and laptops"): one click instead
+        // of dragging the corner to a size that fits. Free resizing stays. XL since 2026-12-18.
+        setSize(kSizes[id - hSize0][0], kSizes[id - hSize0][1]);
         break;
     }
     case hLook0:
