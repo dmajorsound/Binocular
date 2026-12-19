@@ -1454,10 +1454,11 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     // under their tops exactly when they are on target, the moment one wants to compare).
     const bool barS = proc.get(bn::pMeterS) >= 0.5, barI = proc.get(bn::pMeterI) >= 0.5;
     const int nLu = 1 + (barS ? 1 : 0) + (barI ? 1 : 0);
-    // the integrated bar is 18 units wide, M and S 12 (2026-12-19, Bernd: "integrated a bit wider than momentary and
-    // short-term"): the wider bar reads as the result of the whole measurement and stands apart from the two live
-    // bars without a label. Rejected: a different shape or a frame (more visual noise in a calm view).
-    const float iW = 18.0f;
+    // the integrated bar is 24 units wide, M and S 12 (2026-12-19, Bernd: "integrated a bit wider than momentary and
+    // short-term", first 18, then "make it even wider"): the wider bar reads as the result of the whole measurement
+    // and stands apart from the two live bars without a label. Rejected: a different shape or a frame (more visual
+    // noise in a calm view).
+    const float iW = 24.0f;
     const float luW = (nLu - (barI ? 1 : 0)) * 12.0f + (barI ? iW : 0.0f) + (nLu - 1) * 16.0f;  // units: bars, gaps
     const float blockW = luW + 18 + (nch - 1) * peakStep + peakW + 26;  // units: loudness bars, gap, peaks, scale
     float mx0;
@@ -1592,15 +1593,17 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     if (showMeters) {
         const float k = mScale;
         const float headY = cy0 - 8 * usc;
-        // M, then S and I if shown
+        // I (if shown) on the left, then M, then S if shown. 2026-12-19 (Bernd: "put the integrated bar on the left"):
+        // the result comes first, next to the graph's newest loudness; the live bars follow toward the peaks.
+        // Before: M, S, I from left to right.
         c.colour(th.dim);
         c.textC(fonts.caps, "LUFS", mx0 + luW / 2 * usc * k, headY);
         int kinds[3] = {0, 0, 0}, nb = 0;  // 0 momentary, 1 short-term, 2 integrated
+        if (barI)
+            kinds[nb++] = 2;
         kinds[nb++] = 0;
         if (barS)
             kinds[nb++] = 1;
-        if (barI)
-            kinds[nb++] = 2;
         float xu = 0;  // units from mx0 to the current bar
         for (int b = 0; b < nb; b++) {
             const int m = kinds[b];
