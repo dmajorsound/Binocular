@@ -36,6 +36,7 @@ juce_add_plugin(Binocular
 
 target_sources(Binocular PRIVATE
   src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp src/ErrorLog.cpp
+  src/PluginEditorLoudness.cpp src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp
   third_party/wdl/fft.c)
 target_include_directories(Binocular PRIVATE src third_party/wdl)
 
@@ -92,11 +93,15 @@ endif()
 # the measuring itself, no JUCE needed (2026-12-16: before, these were only run by hand):
 #   BinocularEbuCheck     the loudness meter against the EBU test cases (Tech 3341 / 3342), plus 5.1 and 7.1
 #   BinocularDialogCheck  the dialog detector on synthetic speech, music and noise (tests/dialogcheck.cpp)
+#   BinocularReportCheck  spec check, outliers, report (PDF / CSV) and Leq(m) against ISO 21727 (tests/reportcheck.cpp)
+# 2026-12-18 (merge with the loudness report): the Analyzer now needs LeqM.cpp, and the report test needs SpecCheck
+# and Report, so all three tests link the same measuring sources (plain C++, no JUCE).
 option(BN_MEASURE_TEST "Build the loudness and dialog self-tests" OFF)
 if(BN_MEASURE_TEST)
-  foreach(t EbuCheck DialogCheck)
+  foreach(t EbuCheck DialogCheck ReportCheck)
     string(TOLOWER ${t} src)
-    add_executable(Binocular${t} tests/${src}.cpp src/Analyzer.cpp third_party/wdl/fft.c)
+    add_executable(Binocular${t} tests/${src}.cpp src/Analyzer.cpp src/LeqM.cpp src/SpecCheck.cpp src/Report.cpp
+                   third_party/wdl/fft.c)
     target_include_directories(Binocular${t} PRIVATE src third_party/wdl)
     target_compile_definitions(Binocular${t} PRIVATE WDL_FFT_REALSIZE=8 _USE_MATH_DEFINES)
   endforeach()

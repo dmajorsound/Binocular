@@ -15,6 +15,8 @@
 
 #include "PluginProcessor.h"
 #include "Look.h"
+#include "Report.h"
+#include "SpecCheck.h"
 
 class BinocularEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
@@ -103,8 +105,20 @@ private:
         hHelpClose = 44,
         hColors = 45,
         hList = 69,
-        hListItem0 = 70  // 70 .. 79: the entries of an open list
+        // the entries of an open list: 120 .. 139. They were 70 .. 79; the target list outgrew ten entries
+        // (2026-12-16, EBU R128 s1 added) and 80 is taken by the readings, so the block moved up.
+        hListItem0 = 120,
+
+        // loudness page, 2026-12-16 (Bernd's wish: spec check, whole-mix history, report)
+        // (90 .. 110 are taken by the window rework done at the same time)
+        hShowSpec = 112,
+        hSpecPanel = 113,
+        hReport = 114,
+        hSpecRow0 = 115,  // 115 .. 119: the rows of the spec check
+        hMarker0 = 160    // 160 ...: the outlier markers of the whole-mix graph
     };
+
+    static constexpr int kListItems = 20;  // room for 20 entries per list
 
     // a registered area: a rectangle, or the circle inside it (round = true)
     struct HitArea {
@@ -138,6 +152,17 @@ private:
     void drawHelp(bn::Canvas& c);                       // the help panel
     void drawFooter(bn::Canvas& c);                     // version, update note, mark
     void drawStatus(bn::Canvas& c);                     // the status line: what the pointer is over
+
+    // ---- loudness page: spec check, whole mix, report (2026-12-16, Bernd's wish; in PluginEditorLoudness.cpp, a file
+    // of its own so the window's layout work and this feature can change side by side without getting in each
+    // other's way)
+    void drawSpec(bn::Canvas& c, float x, float y, float w, float h, const bn::Target& tg);  // target against measured
+    void drawWholeMix(bn::Canvas& c, float x, float y, float w, float h, double lo, double hi,
+                      const bn::Target& tg);    // the whole mix in the graph area, with the outlier markers
+    juce::String loudnessStatus(int hv) const;  // the status line for these parts ("" for anything else)
+    void reportMenu();                          // the Report button: PDF, CSV, timeline
+    void saveReport(int kind);                  // 1 PDF, 2 CSV, 3 timeline CSV: asks where, then writes it
+    bn::ReportInfo reportInfo() const;          // mix name, date, version, host ... for the report
 
     // ---- controls drawn the same way everywhere
 
@@ -221,6 +246,16 @@ private:
     double holdDb[8] = {-120, -120, -120, -120, -120, -120, -120, -120};  // the peak hold line: 2 s, then falls back
     double holdTime[8] = {};                          // [8]: up to 7.1 (2026-12-16; before: 6 for 5.1)
     std::array<float, bn::Analyzer::kSteps> stepY{};  // the history graph's points of the last frame
+
+    // spec check and whole mix: what was drawn last (for the status line), and the whole mix, worked out a few
+    // times per second rather than every frame (a 5-hour mix has 180000 slots)
+    bn::SpecResult lastSpec;
+    std::vector<bn::MixColumn> wmCols;
+    std::vector<bn::Outlier> wmOut;
+    int wmOutTotal = 0;
+    long long wmFirst = 0, wmLast = -1;
+    double wmTime = -1e9;
+    int wmTarget = -1, wmColsWanted = 0;
 
     // timing and size
     double lastFrame = 0, frameDt = 1.0 / 60;

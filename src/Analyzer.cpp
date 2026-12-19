@@ -72,6 +72,8 @@ Analyzer::Analyzer() {
     slotShort.assign(kSlots, 0.0);
     slotUsed.assign(kSlots, 0);
     slotDialog.assign(kSlots, 0);
+    slotPeak.assign(kSlots, 0.0f);
+    slotLeq.assign(kSlots, 0.0);
     spBuf.reserve(4096);
     historyRing.assign(kSlots, 0.0);
 }
@@ -80,6 +82,22 @@ Analyzer::Analyzer() {
 int Analyzer::spanSlots(int span) {
     static const int slots[7] = {600, 3000, 9000, 18000, 36000, 72000, 180000};
     return slots[std::clamp(span, 0, 6)];
+}
+
+// One slot of the timeline, for the whole-mix graph and the report (2026-12-16). A slot outside the measured range, or
+// one the 5-hour ring has written over since, reads as not measured.
+Analyzer::SlotReading Analyzer::slotAt(long long slot) const {
+    SlotReading r;
+    if (lastSlot < firstSlot || slot < firstSlot || slot > lastSlot || slot <= lastSlot - kSlots)
+        return r;
+    const size_t i = (size_t)(((slot % kSlots) + kSlots) % kSlots);
+    r.used = slotUsed[i] != 0;
+    r.momentary = slotMom[i];
+    r.shortTerm = slotShort[i];
+    r.truePeak = slotPeak[i];
+    r.dialog = slotDialog[i] != 0;
+    r.leqm = slotLeq[i];
+    return r;
 }
 
 // Called from prepareToPlay(): a new sample rate or a restart of playback in the host. Everything starts again.
@@ -421,6 +439,15 @@ void Analyzer::loudnessReset() {
     for (auto& k : kState)
         k.fill(0);
     std::fill(slotDialog.begin(), slotDialog.end(), 0);
+    std::fill(slotPeak.begin(), slotPeak.end(), 0.0f);
+    slotPeakAcc = 0;
+    std::fill(slotLeq.begin(), slotLeq.end(), 0.0);
+    slotLeqSum = leqTotal = 0;
+    leqSlots = 0;
+    leqm = -200;
+    leqMeter.prepare(sampleRate, channels, leqLfeNow);  // the channel weights follow the layout
+    firstSlot = 0;
+    lastSlot = -1;
     dlgCount.fill(0);
     dlgEnergy.fill(0);
     dialogSlots = 0;
@@ -473,7 +500,7 @@ void Analyzer::histogram(double e, double* counts, double* energies, double sign
 
 // A finished slot into the timeline. If this slot was measured before (Timecode: played again), its old values leave
 // the histograms first, so every moment of the programme counts once, with its latest measurement.
-void Analyzer::store(long long slot, double em, double es, bool isDialog) {
+void Analyzer::store(long long slot, double em, double es, bool isDialog, double tp, double leq) {
     const size_t i = (size_t)(((slot % kSlots) + kSlots) % kSlots);
     if (slotUsed[i]) {
         histogram(slotMom[i], momCount.data(), momEnergy.data(), -1);
@@ -483,11 +510,24 @@ void Analyzer::store(long long slot, double em, double es, bool isDialog) {
             dialogSlots--;
         }
         measuredSlots--;
+        leqTotal -= slotLeq[i];
+        leqSlots--;
     }
+    slotLeq[i] = leq;
+    leqTotal += leq;
+    leqSlots++;
     slotMom[i] = em;
     slotShort[i] = es;
     slotUsed[i] = 1;
     slotDialog[i] = isDialog ? 1 : 0;
+    slotPeak[i] = (float)tp;
+    // the measured range (a slot played again in Timecode mode stays inside it)
+    if (lastSlot < firstSlot) {
+        firstSlot = lastSlot = slot;
+    } else {
+        firstSlot = std::min(firstSlot, slot);
+        lastSlot = std::max(lastSlot, slot);
+    }
     histogram(em, momCount.data(), momEnergy.data(), 1);
     histogram(es, stCount.data(), stEnergy.data(), 1);
     if (isDialog) {
@@ -637,7 +677,10 @@ void Analyzer::finishSlot(int span) {
     if (contiguous >= 30)
         shortTermMax = std::max(shortTermMax, shortTerm);  // the highest full 3 s window
     speechNow = detectSpeech();
-    store(currentSlot, contiguous >= 4 ? em : 0, contiguous >= 30 ? es : 0, speechNow);
+    store(currentSlot, contiguous >= 4 ? em : 0, contiguous >= 30 ? es : 0, speechNow, slotPeakAcc,
+          slotLeqSum / (double)slotCount);
+    slotPeakAcc = 0;
+    slotLeqSum = 0;
     addToHistory(em, span);
     loudnessDirty = true;
 }
@@ -700,6 +743,7 @@ void Analyzer::loudnessValues() {
             range = std::max(0.0, (hi - lo) * 0.1);
         }
     }
+    leqm = leqSlots > 0 ? LeqM::toDb(std::max(0.0, leqTotal) / (double)leqSlots) : -200;  // Leq(m), 2026-12-18
     loudnessDirty = false;
 }
 
@@ -820,6 +864,10 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
     }
     if (resetLoudness.exchange(false))
         loudnessReset();
+    if (s.leqLfe != leqLfeNow) {  // the LFE switched in or out of Leq(m): a new measurement, as for any other change
+        leqLfeNow = s.leqLfe;
+        loudnessReset();
+    }
     if (builtSpan != s.span)
         rebuildHistory(s.span);
     if (loudnessDirty)
@@ -954,6 +1002,7 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
                 z[3] = hb2 * y - ha2 * k;
                 sum += weight[c] * k * k;
             }
+            slotLeqSum += leqMeter.process(x);  // Leq(m): the M-weighted power of this sample (2026-12-18)
 
             // the 100 ms slot of this sample: by the DAW position (Timecode) or by the measured time
             const double secs = s.measure == 2 ? t.position + i / sampleRate : measuredSamples / sampleRate;
@@ -1030,8 +1079,10 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
                 all = std::max(all, p);
             }
             tpWrite = (tpWrite + 1) & 31;
-            if (measuring)
+            if (measuring) {
                 truePeakMax = std::max(truePeakMax, all);
+                slotPeakAcc = std::max(slotPeakAcc, all);  // the slot's own peak (whole-mix markers, report)
+            }
         }
     }
 
