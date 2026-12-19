@@ -36,6 +36,14 @@ struct Theme {
     // warn (amber) louder than the target
     juce::uint32 mint, blue, coral, red, warn;
 
+    // the colors of the momentary (violet) and short-term (blue) loudness bars. 2026-12-19 (Bernd: "short and
+    // momentary in another color, maybe violet and blue"): fixed colors tell the two live bars apart at a glance; the
+    // judgement against the target stays with the integrated bar, the readings strip and the target line. Before,
+    // both took the loudness color (mint, amber, red), so three bars of the same green looked alike. Kept apart from
+    // the signal colors so the colorblind-safe palette does not change them (violet and blue stay apart in red-green
+    // color blindness). Rejected: violet and blue for the readings strip too (its dots are the on-target lamps).
+    juce::uint32 barM, barS;
+
     // the look (parameter "Look"): 0 standard, 1 high contrast, 2 dark room
     int look = 0;
 
@@ -78,6 +86,8 @@ struct Theme {
             coral = 0xF59A6B;
             red = 0xF06E6E;
             warn = 0xF2B36B;
+            barM = 0xB39DF2;
+            barS = 0x6FA8F2;
         } else {
             bg = 0xFFFFFF;
             panel = 0xFFFFFF;
@@ -93,6 +103,8 @@ struct Theme {
             coral = 0xE2784A;
             red = 0xD64848;
             warn = 0xD48C28;
+            barM = 0x7A5CCB;
+            barS = 0x2F78C8;
         }
         accent = 0x8CC8F2;
         accentText = 0x0F2638;
@@ -114,6 +126,8 @@ struct Theme {
             coral = 0xFF9A5C;
             red = 0xFF5E5E;
             warn = 0xFFC75C;
+            barM = 0xC8AEFF;
+            barS = 0x5CAEFF;
             accent = 0x74C6FF;
             accentText = 0x000000;
             accent2 = 0x1F4F7A;
@@ -130,6 +144,8 @@ struct Theme {
             coral = 0xB84A14;
             red = 0xB51F1F;
             warn = 0x8F5A00;
+            barM = 0x5A33B3;
+            barS = 0x0B5CA8;
             accent = 0x0B5CA8;
             accentText = 0xFFFFFF;
             accent2 = 0x0B3F6E;
@@ -149,6 +165,8 @@ struct Theme {
             coral = 0x94634B;
             red = 0x9C4F4F;
             warn = 0x94784C;
+            barM = 0x6C6096;
+            barS = 0x456C94;
             accent = 0x34536A;
             accentText = 0xA9BAC7;
             accent2 = 0x1E3242;

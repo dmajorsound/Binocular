@@ -1454,7 +1454,11 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     // under their tops exactly when they are on target, the moment one wants to compare).
     const bool barS = proc.get(bn::pMeterS) >= 0.5, barI = proc.get(bn::pMeterI) >= 0.5;
     const int nLu = 1 + (barS ? 1 : 0) + (barI ? 1 : 0);
-    const float luW = nLu * 12.0f + (nLu - 1) * 16.0f;                  // units: the loudness bars and their gaps
+    // the integrated bar is 18 units wide, M and S 12 (2026-12-19, Bernd: "integrated a bit wider than momentary and
+    // short-term"): the wider bar reads as the result of the whole measurement and stands apart from the two live
+    // bars without a label. Rejected: a different shape or a frame (more visual noise in a calm view).
+    const float iW = 18.0f;
+    const float luW = (nLu - (barI ? 1 : 0)) * 12.0f + (barI ? iW : 0.0f) + (nLu - 1) * 16.0f;  // units: bars, gaps
     const float blockW = luW + 18 + (nch - 1) * peakStep + peakW + 26;  // units: loudness bars, gap, peaks, scale
     float mx0;
     if (showMeters && showGraph)
@@ -1587,7 +1591,6 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
     }
     if (showMeters) {
         const float k = mScale;
-        const float mw = 12 * usc * k;
         const float headY = cy0 - 8 * usc;
         // M, then S and I if shown
         c.colour(th.dim);
@@ -1598,9 +1601,12 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             kinds[nb++] = 1;
         if (barI)
             kinds[nb++] = 2;
+        float xu = 0;  // units from mx0 to the current bar
         for (int b = 0; b < nb; b++) {
             const int m = kinds[b];
-            const float x = mx0 + b * 28 * usc * k;
+            const float x = mx0 + xu * usc * k;
+            const float mw = (m == 2 ? iW : 12.0f) * usc * k;
+            xu += (m == 2 ? iW : 12.0f) + 16.0f;
             const double v = m == 0 ? an.momentary : m == 1 ? an.shortTerm : an.integrated;
             c.colour(th.panel2);
             c.box(x, cy0, mw, gh, 3 * usc);
@@ -1611,11 +1617,13 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             if (v > lo) {
                 const float my = map(v);
                 // integrated takes the verdict's color (dialog-gated targets judge the dialog, so it is neutral then)
-                // and stays at full strength when the DAW stops: it is the result of the measurement, not a live value
+                // and stays at full strength when the DAW stops: it is the result of the measurement, not a live value.
+                // Momentary violet, short-term blue (2026-12-19, Bernd's wish, see Theme::barM). The neutral integrated
+                // bar was blue until then; it is gray now so it does not look like the short-term bar.
                 if (m == 2)
-                    c.colour(cinema || useDialog ? th.blue : verdictColour[0]);
+                    c.colour(cinema || useDialog ? th.muted : verdictColour[0]);
                 else
-                    c.colour(th.loudness(v, target, colourTol), live ? 1.0f : 0.5f);
+                    c.colour(m == 0 ? th.barM : th.barS, live ? 1.0f : 0.5f);
                 c.box(x, my, mw, cy1 - my, 3 * usc);
             }
             if (!cinema) {  // no LUFS target for cinema (2026-12-18)
