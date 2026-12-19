@@ -36,8 +36,40 @@ struct Theme {
     // warn (amber) louder than the target
     juce::uint32 mint, blue, coral, red, warn;
 
-    // fills every color for dark or light mode, optionally with the colorblind-safe signal colors
-    void set(bool isDark, bool colorblindSafe = false) {
+    // the colors of the momentary (violet) and short-term (blue) loudness bars. 2026-12-19 (Bernd: "short and
+    // momentary in another color, maybe violet and blue"): fixed colors tell the two live bars apart at a glance; the
+    // judgement against the target stays with the integrated bar, the readings strip and the target line. Before,
+    // both took the loudness color (mint, amber, red), so three bars of the same green looked alike. Kept apart from
+    // the signal colors so the colorblind-safe palette does not change them (violet and blue stay apart in red-green
+    // color blindness). Rejected: violet and blue for the readings strip too (its dots are the on-target lamps).
+    juce::uint32 barM, barS;
+
+    // the look (parameter "Look"): 0 standard, 1 high contrast, 2 dark room
+    int look = 0;
+
+    // How strongly the fixed footer reds (update note, serious error log entries) are drawn: 1, except in the dark
+    // room. 2026-12-16 (Bernd's wish "a dark room mode that never glares"): the shared footer keeps its color
+    // #F06E6E in every dmajorsound tool, so in the dark room only its strength is lowered, not the color itself.
+    float glow = 1.0f;
+
+    // Fills every color for dark or light mode, optionally with the colorblind-safe signal colors, in one of three
+    // looks.
+    //
+    // Why three looks (2026-12-16, Bernd's wish: "a high-contrast color scheme and a dark room mode that never
+    // glares"):
+    //   - Standard: the calm look as before.
+    //   - High contrast: for bright rooms, projectors and tired eyes: pure black or white grounds, text at full
+    //     strength, clearer lines and stronger signal colors. Light stays pure white (Bernd's rule: no gray surfaces).
+    //   - Dark room: for the dubbing stage with the lights down: always dark, nothing brighter than a soft gray, the
+    //     signal colors muted, so the screen never pulls the eye away from the picture. The meaning of the colors stays
+    //     (mint good, red too loud), only their brightness drops.
+    //   Rejected: a brightness slider (one more control to explain; three fixed looks are easier to pick in a session),
+    //   and more entries in the Theme parameter (its range is fixed, old projects would load the wrong value).
+    void set(bool isDark, bool colorblindSafe = false, int lookIndex = 0) {
+        look = lookIndex;
+        glow = 1.0f;
+        if (look == 2)
+            isDark = true;  // the dark room is always dark
         dark = isDark;
         if (dark) {
             bg = 0x121418;
@@ -54,6 +86,8 @@ struct Theme {
             coral = 0xF59A6B;
             red = 0xF06E6E;
             warn = 0xF2B36B;
+            barM = 0xB39DF2;
+            barS = 0x6FA8F2;
         } else {
             bg = 0xFFFFFF;
             panel = 0xFFFFFF;
@@ -69,11 +103,76 @@ struct Theme {
             coral = 0xE2784A;
             red = 0xD64848;
             warn = 0xD48C28;
+            barM = 0x7A5CCB;
+            barS = 0x2F78C8;
         }
         accent = 0x8CC8F2;
         accentText = 0x0F2638;
         accent2 = 0x2F5675;
         accent2Text = 0xFFFFFF;
+        if (look == 1 && dark) {
+            // high contrast, dark: black ground, white text, lines that stay visible on a projector
+            bg = 0x000000;
+            panel = 0x0B0C0E;
+            panel2 = 0x1A1C20;
+            line = 0x5C626B;
+            grid = 0x2A2D33;
+            hover = 0x343840;
+            text = 0xFFFFFF;
+            muted = 0xD2D6DB;
+            dim = 0xA9AFB7;
+            mint = 0x5CF2A0;
+            blue = 0x74C6FF;
+            coral = 0xFF9A5C;
+            red = 0xFF5E5E;
+            warn = 0xFFC75C;
+            barM = 0xC8AEFF;
+            barS = 0x5CAEFF;
+            accent = 0x74C6FF;
+            accentText = 0x000000;
+            accent2 = 0x1F4F7A;
+        } else if (look == 1) {
+            // high contrast, light: still pure white surfaces, black text, darker lines and signal colors
+            line = 0x6B7079;
+            grid = 0xC9CDD3;
+            hover = 0xDDEBF8;
+            text = 0x000000;
+            muted = 0x2C3036;
+            dim = 0x4D525A;
+            mint = 0x007A45;
+            blue = 0x0B5CA8;
+            coral = 0xB84A14;
+            red = 0xB51F1F;
+            warn = 0x8F5A00;
+            barM = 0x5A33B3;
+            barS = 0x0B5CA8;
+            accent = 0x0B5CA8;
+            accentText = 0xFFFFFF;
+            accent2 = 0x0B3F6E;
+        } else if (look == 2) {
+            // dark room: near black, text a soft gray (never white), signal colors at about half their strength
+            bg = 0x08090A;
+            panel = 0x0D0E10;
+            panel2 = 0x141619;
+            line = 0x1F2226;
+            grid = 0x16181B;
+            hover = 0x1F2226;
+            text = 0x8C9199;
+            muted = 0x646A72;
+            dim = 0x4A4F56;
+            mint = 0x4F8C68;
+            blue = 0x4F7894;
+            coral = 0x94634B;
+            red = 0x9C4F4F;
+            warn = 0x94784C;
+            barM = 0x6C6096;
+            barS = 0x456C94;
+            accent = 0x34536A;
+            accentText = 0xA9BAC7;
+            accent2 = 0x1E3242;
+            accent2Text = 0x9FAFBB;
+            glow = 0.55f;
+        }
         if (colorblindSafe) {
             // Okabe-Ito colors, safe for red-green color blindness: good = sky blue, quiet = purple, louder = yellow,
             // too loud / out of phase = orange and vermillion
@@ -89,6 +188,14 @@ struct Theme {
                 coral = 0xC77F00;
                 red = 0xC04A00;
                 warn = 0x9C8200;
+            }
+            // the dark room keeps the colorblind-safe colors apart, only dimmer
+            if (look == 2) {
+                mint = mix(bg, mint, 0.6);
+                blue = mix(bg, blue, 0.6);
+                coral = mix(bg, coral, 0.6);
+                red = mix(bg, red, 0.6);
+                warn = mix(bg, warn, 0.6);
             }
         }
     }
@@ -125,11 +232,12 @@ struct Theme {
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
-//  Fonts: Mulish for words, Red Hat Mono for numbers (both embedded in the plug-in). Sizes are set for the current
+//  Fonts: Atkinson Hyperlegible Next for words, Atkinson Hyperlegible Mono for numbers (both embedded in the plug-in;
+//  since 2026-12-19, before Mulish and Red Hat Mono; see Fonts::make for why). Sizes are set for the current
 //  window scale in set(); the sizes below are in layout units of the 680 x 520 window.
 // ---------------------------------------------------------------------------------------------------------------------
 struct Fonts {
-    // words (Mulish)
+    // words (Atkinson Hyperlegible Next)
     juce::Font title{juce::FontOptions()};      // 17  the name in the header
     juce::Font body{juce::FontOptions()};       // 9.5 running text
     juce::Font tabOn{juce::FontOptions()};      // 9.5 a selected tab or button
@@ -141,7 +249,7 @@ struct Fonts {
     juce::Font helpTitle{juce::FontOptions()};  // 14  the help panel's title
     juce::Font help{juce::FontOptions()};       // 11  the help panel's headings
 
-    // numbers (Red Hat Mono)
+    // numbers (Atkinson Hyperlegible Mono)
     juce::Font axis{juce::FontOptions()};        // 7.5 scales
     juce::Font meter{juce::FontOptions()};       // 7   meter scales and channel names
     juce::Font knobValue{juce::FontOptions()};   // 9.5 the value under a knob

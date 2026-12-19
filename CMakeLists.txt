@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Universal (Apple Silicon + Intel). For a faster Intel-only build: -DCMAKE_OSX_ARCHITECTURES=x86_64
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
-project(Binocular VERSION 1.5.0 LANGUAGES C CXX)
+project(Binocular VERSION 1.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,7 @@ juce_add_plugin(Binocular
   PLUGIN_CODE Bnoc
   FORMATS ${BN_FORMATS}
   PRODUCT_NAME "Binocular"
-  VERSION 1.5.0
+  VERSION 1.6.0
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT FALSE
   NEEDS_MIDI_OUTPUT FALSE
@@ -50,10 +50,12 @@ if(UNIX AND NOT APPLE AND BN_MINIMAL_X11)
                                                 JUCE_USE_XINPUT=0 JUCE_USE_XRENDER=0)
 endif()
 
-# the plug-in's typefaces (SIL Open Font License, see fonts/): Mulish for text, Red Hat Mono for numbers
+# the plug-in's typefaces (SIL Open Font License, see fonts/): Atkinson Hyperlegible Next for text,
+# Atkinson Hyperlegible Mono for numbers (2026-12-19, Bernd's choice; before: Mulish and Red Hat Mono)
 juce_add_binary_data(BinocularFonts SOURCES
-  fonts/Mulish-Regular.ttf fonts/Mulish-SemiBold.ttf fonts/Mulish-Bold.ttf
-  fonts/RedHatMono-Medium.ttf fonts/RedHatMono-SemiBold.ttf)
+  fonts/AtkinsonHyperlegibleNext-Regular.ttf fonts/AtkinsonHyperlegibleNext-SemiBold.ttf
+  fonts/AtkinsonHyperlegibleNext-Bold.ttf fonts/AtkinsonHyperlegibleMono-Medium.ttf
+  fonts/AtkinsonHyperlegibleMono-SemiBold.ttf)
 set_target_properties(BinocularFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_link_libraries(Binocular PRIVATE BinocularFonts
@@ -116,4 +118,22 @@ if(BN_LOG_TEST)
   target_compile_definitions(BinocularLogTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
   target_link_libraries(BinocularLogTest PRIVATE juce::juce_core
                         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
+
+# pictures of the window without a DAW (tools/screenshots.cpp): every page, look and size as PNG files
+# 2026-12-16 (Bernd's rule: a picture before every push): renders the real editor code, so the pictures show exactly
+# what the plug-in draws. Not built by the release workflow.
+option(BN_SHOTS "Build the screenshot tool" OFF)
+if(BN_SHOTS)
+  juce_add_gui_app(BinocularShots PRODUCT_NAME "BinocularShots")
+  target_sources(BinocularShots PRIVATE tools/screenshots.cpp
+    src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp src/ErrorLog.cpp
+    src/PluginEditorLoudness.cpp src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp
+    third_party/wdl/fft.c)
+  target_include_directories(BinocularShots PRIVATE src third_party/wdl)
+  target_compile_definitions(BinocularShots PRIVATE WDL_FFT_REALSIZE=8 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1 JucePlugin_Name="Binocular" JucePlugin_VersionString="${PROJECT_VERSION}"
+    JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0 JUCE_USE_XRENDER=0)
+  target_link_libraries(BinocularShots PRIVATE BinocularFonts juce::juce_audio_processors juce::juce_gui_basics
+    PUBLIC juce::juce_recommended_config_flags)
 endif()

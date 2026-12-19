@@ -1,8 +1,9 @@
 // =====================================================================================================================
 //  Binocular - PluginEditor.h
 //
-//  Binocular's window, top to bottom: header (name, tabs, theme), the display (correlation, mono loss, goniometer or
-//  loudness), the total correlation bar, the controls, the status line and the footer.
+//  Binocular's window, top to bottom: header (name, tabs, settings, help, theme), the readings strip (momentary,
+//  short-term, integrated and the verdict, on every page), the display (correlation, mono loss, goniometer or
+//  loudness), the total correlation bar, the controls (can be folded away), the status line and the footer.
 //
 //  How it works:
 //    - Everything is drawn by hand in paint(), about 60 times per second (timerCallback), from the analyzer's readings.
@@ -35,6 +36,12 @@ public:
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override;
     bool keyPressed(const juce::KeyPress& k) override;
+
+    // for tools/screenshots.cpp: opens the help (1) or the settings (2) panel, 0 closes both
+    void showOverlayForScreenshot(int which) {
+        helpOpen = which == 1;
+        settingsOpen = which == 2;
+    }
 
     std::unique_ptr<juce::FileChooser> chooser;  // "Download to:" in the update menu
 
@@ -115,7 +122,26 @@ private:
         hSpecPanel = 113,
         hReport = 114,
         hSpecRow0 = 115,  // 115 .. 119: the rows of the spec check
-        hMarker0 = 160    // 160 ...: the outlier markers of the whole-mix graph
+        hMarker0 = 160,   // 160 ...: the outlier markers of the whole-mix graph
+
+        // 2026-12-16 (Bernd's wish: GUI and usability)
+        hStrip0 = 90,         // 90 .. 92: momentary, short-term, integrated in the readings strip
+        hVerdict = 93,        // the verdict at the right of the strip (room for the target traffic light)
+        hSettings = 94,       // the gear in the header
+        hSettingsPanel = 95,  // the settings panel
+        hSettingsClose = 96,  // its x
+        // 97 .. 99: the window sizes until 2026-12-18; they moved to 144 .. 147 when XL made them four
+        hSize0 = 144,           // 144 .. 147: window size small, medium, large, extra large
+        hLook0 = 100,           // 100 .. 102: standard, high contrast, dark room
+        hColor0 = 103,          // 103 .. 104: standard, colorblind-safe colors
+        hStop0 = 105,           // 105 .. 106: on DAW stop: keep running, hold the picture
+        hPlay0 = 107,           // 107 .. 108: on DAW play: go on, new measurement
+        hControlsToggle = 109,  // shows or hides the controls
+        hPausedTag = 110,       // the "Paused" / "Held" tag in the strip
+        hBarI = 111,            // 2026-12-18: the integrated bar (111 was free between the two blocks)
+        hSpecLight = 140,       // 2026-12-18: the spec traffic light in the readings strip (after the list block)
+        hBarToggleS = 141,      // settings: the short-term bar on / off
+        hBarToggleI = 142       // settings: the integrated bar on / off
     };
 
     static constexpr int kListItems = 20;  // room for 20 entries per list
@@ -139,19 +165,33 @@ private:
 
     // ---- the parts of the window, each drawn by one function
     void drawHeader(bn::Canvas& c);
+    void drawStrip(bn::Canvas& c);  // the readings strip: momentary, short-term, integrated, verdict (every page)
+    void computeVerdicts();         // the loudness verdict against the target, for the strip and the loudness page
     void drawBands(bn::Canvas& c);
     void drawGoniometer(bn::Canvas& c);
     void drawVectorscope(bn::Canvas& c);
     void drawLoudness(bn::Canvas& c);
     void drawTotal(bn::Canvas& c);
     void drawControls(bn::Canvas& c);
-    void drawList(bn::Canvas& c);                       // the open drop-down list, on top of everything
-    void listPick(int k);                               // an entry of the open list was clicked
-    bool downmixShown() const;                          // the 5.1 downmix row is on the current page
-    void drawDownmix(bn::Canvas& c, float x, float y);  // the 5.1 downmix row: preset and manual gains
-    void drawHelp(bn::Canvas& c);                       // the help panel
-    void drawFooter(bn::Canvas& c);                     // version, update note, mark
-    void drawStatus(bn::Canvas& c);                     // the status line: what the pointer is over
+    void drawList(bn::Canvas& c);                            // the open drop-down list, on top of everything
+    void listPick(int k);                                    // an entry of the open list was clicked
+    bool downmixShown() const;                               // the 5.1 downmix row is on the current page
+    void drawDownmix(bn::Canvas& c, float x, float y);       // the 5.1 downmix row: preset and manual gains
+    void drawHelp(bn::Canvas& c);                            // the help panel
+    void drawSettings(bn::Canvas& c);                        // the settings panel: size, look, colors, transport, keys
+    void controlsToggle(bn::Canvas& c, float cx, float cy);  // the small chevron that shows or hides the controls
+    // a choice of 2 to 4 as joined buttons; bit k of disabled greys entry k out (it cannot be picked)
+    void segmented(bn::Canvas& c, int id0, float x, float y, const char* const* labels, int n, int on,
+                   int disabled = 0);
+    bool sizeFits(int k) const;  // window size preset k fits on the screen the window is on
+
+    bool controlsShown() const { return proc.get(bn::pControls) < 0.5; }
+
+    // the meter stands still: switched off (power button), or held by "On DAW stop: Hold the picture"
+    bool paused() const { return proc.get(bn::pFreeze) >= 0.5 || proc.transportHold.load(); }
+
+    void drawFooter(bn::Canvas& c);  // version, update note, mark
+    void drawStatus(bn::Canvas& c);  // the status line: what the pointer is over
 
     // ---- loudness page: spec check, whole mix, report (2026-12-16, Bernd's wish; in PluginEditorLoudness.cpp, a file
     // of its own so the window's layout work and this feature can change side by side without getting in each
@@ -199,6 +239,11 @@ private:
     // layout of the last frame (units -> pixels)
     float usc = 1, ox = 0, wx = 0, ex = 0;
 
+    // Where the parts sit, in units (they include ex). 2026-12-16: the readings strip takes the top of the window under
+    // the header, and the controls can be folded away; so the display no longer has one fixed place, and every page
+    // draws itself inside dTop .. dTop + dH. cTop / cH: the controls box, totalY: the total correlation bar.
+    float dTop = 104, dH = 234, cTop = 366, cH = 104, totalY = 347;
+
     float ux(float v) const { return ox + v * usc; }
 
     float uy(float v) const { return v * usc; }
@@ -216,7 +261,11 @@ private:
     double lastClickTime = 0;     // for double-clicks
     juce::String verdictText[3];  // the loudness verdict (integrated, true peak, range), shown on hover
     juce::uint32 verdictColour[3]{};
-    bool helpOpen = false;
+    juce::String verdictHead, verdictShort;  // for the strip: "On target", "+0.3 LU"
+    bool useDialogNow = false;
+    bn::Light specLight = bn::Light::none;  // the strip's spec lamp, for the status line               // the target
+                                            // judges the dialog, and enough dialog was found
+    bool helpOpen = false, settingsOpen = false;
     int listOpen = 0;  // 1: history span, 2: measure, 3: target, 4: timecode, 5: downmix, 6: 5.1 meter order
     juce::Rectangle<float> spanBox, measureBox, targetBox, tcBox, downmixBox, orderBox;
     int hoverBand = -1;

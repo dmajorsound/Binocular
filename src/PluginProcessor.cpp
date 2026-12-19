@@ -86,7 +86,7 @@ bn::Settings BinocularProcessor::settings() const {
     s.selectivity = get(bn::pSelectivity);
     s.averagingMs = get(bn::pAveraging);
     s.hold = (int)std::floor(get(bn::pHold) + 0.5);
-    s.frozen = get(bn::pFreeze) >= 0.5;
+    s.frozen = get(bn::pFreeze) >= 0.5 || transportHold.load();  // switched off, or held while the DAW stands
     s.measure = (int)std::floor(get(bn::pMeasure) + 0.5);
     s.span = (int)std::floor(get(bn::pSpan) + 0.5);
 
@@ -161,6 +161,22 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
             t.playing = pos->getIsPlaying() || pos->getIsRecording();
         }
     }
+
+    // ---- coupling to the DAW transport (2026-12-16, Bernd's wish)
+    // On DAW play, "New measurement": every start of playback starts a new loudness measurement and clears the held
+    // lows, so each pass through a scene is measured on its own. Not in Timecode mode: there a part played again is
+    // meant to replace its earlier measurement, and a reset would throw the rest of the programme away.
+    // On DAW stop, "Hold the picture": the meter holds still while the DAW stands. Only once the host has reported
+    // playback at least once: a host without a transport (or a standalone player) would otherwise hold Binocular
+    // forever. Rejected: following the transport always (Binocular is also used on live input, with the DAW stopped).
+    if (t.playing)
+        transportSeen = true;
+    if (t.playing && !wasPlaying && get(bn::pOnPlay) >= 0.5 && get(bn::pMeasure) < 1.5) {
+        analyzer.resetLoudness = true;
+        analyzer.clearLows = true;
+    }
+    wasPlaying = t.playing;
+    transportHold = get(bn::pOnStop) >= 0.5 && transportSeen && !t.playing;
 
     const int n = buffer.getNumSamples();
     if ((int)silence.size() < n * 2)
@@ -268,14 +284,16 @@ void BinocularProcessor::setStateInformation(const void* data, int size) {
         is.readFloat();
     if (!is.isExhausted() && is.readInt() == 0x455A4953) {
         const int w = is.readInt(), h = is.readInt();
-        if (w >= 340 && w <= 4000 && h >= 260 && h <= 3000) {  // only a plausible size
+        // only a plausible size; 340 x 260 stays accepted, so projects saved before 2026-12-18 (when the smallest
+        // window was half the base) still load: the editor raises such a size to its new minimum (510 x 390)
+        if (w >= 340 && w <= 4000 && h >= 260 && h <= 3000) {
             editorW = w;
             editorH = h;
             if (auto* ed = getActiveEditor()) {  // a project loaded while the window is open
                 juce::Component::SafePointer<juce::AudioProcessorEditor> sp(ed);
                 juce::MessageManager::callAsync([sp, w, h] {
                     if (sp != nullptr)
-                        sp->setSize(w, h);
+                        sp->setSize(juce::jmax(510, w), juce::jmax(390, h));  // the editor's smallest size
                 });
             }
         }

@@ -21,6 +21,9 @@ struct ParamInfo {
 };
 
 // the parameter numbers (= the number in the ID "s<number>")
+// Why the look, the controls and the transport settings are host parameters too (2026-12-16): like Graph and Meters
+// on the loudness page they are saved with the project, so a mix stage opens with its dark room look and the
+// controls folded away. Rejected: a separate block in the saved state (a second way of saving settings to maintain).
 enum Param {
     pBands = 1,     // band count (index into 4 .. 256)
     pSelectivity,   // band width, %
@@ -38,18 +41,22 @@ enum Param {
     pDownmix,       // 5.1 downmix: ITU-R BS.775, Modern, Manual
     pDmxCentre,     // manual downmix gains, dB
     pDmxSurround,
-    pDmxLfe,      // -40 = off
-    pFps,         // timecode frame rate
-    pTcStart,     // timecode start hour
-    pColors,      // standard or colorblind-safe
-    pMeterOrder,  // 5.1 channel meters: ITU or film order
-    pLoudZoom,    // loudness scale zoom
-    pShowGraph,   // loudness page: show the history graph
-    pShowMeters,  // loudness page: show the meters
-    // 2026-12-16: 25 .. 28 are kept free for the window rework done at the same time (look, controls, DAW stop and
-    // play), so both changes can go in without one renumbering the other's saved values
+    pDmxLfe,         // -40 = off
+    pFps,            // timecode frame rate
+    pTcStart,        // timecode start hour
+    pColors,         // standard or colorblind-safe
+    pMeterOrder,     // 5.1 channel meters: ITU or film order
+    pLoudZoom,       // loudness scale zoom
+    pShowGraph,      // loudness page: show the history graph
+    pShowMeters,     // loudness page: show the meters
+    pLook,           // 25: standard, high contrast, dark room (2026-12-16, Bernd's wish)
+    pControls,       // 26: the controls under the display (loudness: the bar on top) shown or hidden
+    pOnStop,         // 27: when the DAW stops: keep running, or hold the picture
+    pOnPlay,         // 28: when the DAW starts: go on, or start a new measurement
     pShowSpec = 29,  // loudness page: show the spec check (target against measured)
-    pWholeMix = 30   // loudness history: the chosen span or the whole mix
+    pWholeMix = 30,  // loudness history: the chosen span or the whole mix
+    pMeterI = 31,    // loudness meters: the integrated bar (2026-12-18, Bernd's wish)
+    pMeterS = 32     // loudness meters: the short-term bar
 };
 
 // a table: one parameter per row, the columns lined up (clang-format leaves it alone)
@@ -88,8 +95,16 @@ inline constexpr ParamInfo kParams[] = {
     { pLoudZoom,     "Loudness zoom",           0,    4,    1,    3,    "12 LU|18 LU|24 LU|32 LU|48 LU" },
     { pShowGraph,    "Loudness graph",          0,    1,    1,    1,    "Hidden|Shown" },
     { pShowMeters,   "Loudness meters",         0,    1,    1,    1,    "Hidden|Shown" },
+    // 2026-12-16 (Bernd's wish: GUI and usability). Added at the end, so older projects load unchanged.
+    { pLook,         "Look",                    0,    2,    1,    0,    "Standard|High contrast|Dark room" },
+    { pControls,     "Controls",                0,    1,    1,    0,    "Shown|Hidden" },
+    { pOnStop,       "On DAW stop",             0,    1,    1,    0,    "Keep running|Hold the picture" },
+    { pOnPlay,       "On DAW play",             0,    1,    1,    0,    "Go on|New measurement" },
     { pShowSpec,     "Loudness spec check",     0,    1,    1,    1,    "Hidden|Shown" },
     { pWholeMix,     "History view",            0,    1,    1,    0,    "Span|Whole mix" },
+    // 2026-12-18 (Bernd's wish: "integrated also as a vertical bar, on by default; short-term optional")
+    { pMeterI,       "Integrated bar",          0,    1,    1,    1,    "Hidden|Shown" },
+    { pMeterS,       "Short-term bar",          0,    1,    1,    1,    "Hidden|Shown" },
 };
 // clang-format on
 
