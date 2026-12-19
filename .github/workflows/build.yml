@@ -95,9 +95,9 @@ jobs:
           codesign --force --deep -s - out/Binocular.vst3
           codesign --force --deep -s - out/Binocular.component
           codesign --force --deep -s - out/Binocular.clap
-          ditto -c -k --keepParent out/Binocular.vst3 Binocular_1.5.0_mac_VST3.zip
-          ditto -c -k --keepParent out/Binocular.component Binocular_1.5.0_mac_AU.zip
-          ditto -c -k --keepParent out/Binocular.clap Binocular_1.5.0_mac_CLAP.zip
+          ditto -c -k --keepParent out/Binocular.vst3 Binocular_1.6.0_mac_VST3.zip
+          ditto -c -k --keepParent out/Binocular.component Binocular_1.6.0_mac_AU.zip
+          ditto -c -k --keepParent out/Binocular.clap Binocular_1.6.0_mac_CLAP.zip
       - name: Installer (.pkg)
         run: |
           mkdir -p ui
@@ -107,7 +107,7 @@ jobs:
             pkgbuild --analyze --root payload comp.plist
             plutil -replace 0.BundleIsRelocatable -bool NO comp.plist
             pkgbuild --root payload --component-plist comp.plist --install-location "/Library/Audio/Plug-Ins/$2" \
-              --identifier "com.dmajorsound.binocular.$3" --version 1.5.0 "binocular-$3.pkg"
+              --identifier "com.dmajorsound.binocular.$3" --version 1.6.0 "binocular-$3.pkg"
           }
           mk Binocular.vst3 VST3 vst3
           mk Binocular.component Components au
@@ -116,19 +116,19 @@ jobs:
           tiffutil -cathidpicheck installer/mac_ui/background.png installer/mac_ui/background@2x.png -out ui/background.tiff
           tiffutil -cathidpicheck installer/mac_ui/background-darkAqua.png installer/mac_ui/background-darkAqua@2x.png -out ui/background-darkAqua.tiff
           productbuild --distribution installer/mac_ui/distribution.xml --resources ui \
-            --package-path . Binocular_1.5.0_installer_mac.pkg
-          ls -la Binocular_1.5.0_installer_mac.pkg
+            --package-path . Binocular_1.6.0_installer_mac.pkg
+          ls -la Binocular_1.6.0_installer_mac.pkg
           # uninstaller: an empty package whose script removes the plug-in in every format
           pkgbuild --nopayload --scripts installer/mac_uninstall --identifier com.dmajorsound.binocular.uninstall \
-            --version 1.5.0 binocular-uninstall-component.pkg
+            --version 1.6.0 binocular-uninstall-component.pkg
           cp installer/mac_ui/uninstall.html ui/
           productbuild --distribution installer/mac_ui/uninstall.xml --resources ui \
-            --package-path . Binocular-1.5.0-mac-uninstall.pkg
+            --package-path . Binocular-1.6.0-mac-uninstall.pkg
       - name: Disk image (.dmg) with the installer and the Privacy & Security helper
         run: |
           # macOS blocks the unsigned installer before it runs, so it can't help itself: next to it lies a
           # web location that opens System Settings > Privacy & Security, where "Open Anyway" lifts the block
-          V=1.5.0
+          V=1.6.0
           mkdir -p dmg/.background
           cp Binocular_${V}_installer_mac.pkg "dmg/Install Binocular.pkg"
           cp Binocular-$V-mac-uninstall.pkg "dmg/Uninstall Binocular.pkg"
@@ -171,14 +171,14 @@ jobs:
           ls -la Binocular-$V-mac.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: Binocular_1.5.0_mac
+          name: Binocular_1.6.0_mac
           path: |
-            Binocular-1.5.0-mac.dmg
-            Binocular-1.5.0-mac-uninstall.pkg
-            Binocular_1.5.0_installer_mac.pkg
-            Binocular_1.5.0_mac_VST3.zip
-            Binocular_1.5.0_mac_AU.zip
-            Binocular_1.5.0_mac_CLAP.zip
+            Binocular-1.6.0-mac.dmg
+            Binocular-1.6.0-mac-uninstall.pkg
+            Binocular_1.6.0_installer_mac.pkg
+            Binocular_1.6.0_mac_VST3.zip
+            Binocular_1.6.0_mac_AU.zip
+            Binocular_1.6.0_mac_CLAP.zip
 
   windows:
     runs-on: windows-latest
@@ -236,10 +236,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: Binocular_1.5.0_windows
+          name: Binocular_1.6.0_windows
           path: |
-            installer/win/Output/Binocular-1.5.0-win64.exe
-            installer/win/Output/Binocular-1.5.0-win64-uninstall.exe
+            installer/win/Output/Binocular-1.6.0-win64.exe
+            installer/win/Output/Binocular-1.6.0-win64-uninstall.exe
             build/Binocular_artefacts/Release/VST3/Binocular.vst3
             build/Binocular_artefacts/Release/CLAP/Binocular.clap
 
@@ -293,6 +293,21 @@ jobs:
           <p align="center"><i>Mmm…etering!</i></p>
 
           Multiband correlation meter, goniometer and loudness meter by dmajorsound. Shows phase problems per frequency band, mono loss, time offset and polarity between left and right, and loudness to EBU R128 / ITU-R BS.1770 with a loudness history graph, loudness and true peak meters and timecode measuring. The audio passes through untouched.
+
+          ### New in 1.6.0
+          - **7.1:** on a 7.1 track Binocular measures all eight channels (L R C LFE Lss Rss Lrs Rrs), weighted to ITU-R BS.1770; correlation uses the downmix 7.1 to 5.1 to stereo.
+          - **Spec check:** the chosen target as a list with traffic lights (integrated, true peak, loudness range, and short-term max where the target has one), plus EBU R128 s1 for ads.
+          - **Whole mix history** with markers where the true peak was over, the short-term went over the spec or the mix got much louder.
+          - **Loudness report** as PDF, CSV or timeline CSV, for the delivery papers.
+          - **Cinema:** Leq(m) after ISO 21727 for trailers (85 dB) and ads (82 dB).
+          - **Readings strip** on every page: momentary, short-term and integrated always visible, with the spec traffic light.
+          - **Loudness bars:** integrated as a wide bar on the left (can be hidden), momentary violet, short-term blue (optional).
+          - **Window sizes** Small, Medium, Large and XL, freely resizable; sizes larger than the screen are greyed out.
+          - **Looks:** Standard, High contrast and Dark room (never glares on the dubbing stage).
+          - **Keys:** R new measurement, P pause, C controls, S settings, 1 to 4 the pages. Space stays with the DAW.
+          - **DAW transport:** hold the picture when the DAW stops, start a new measurement when it plays (both optional).
+          - Settings in one panel behind the gear; the controls row folds away for a calm view.
+          - New font: Atkinson Hyperlegible, made so that similar characters (1 l I, 0 O) never look alike.
 
           ### New in 1.5.0
           - **Error log:** app errors, program errors and crashes are kept in a log. A small note at the bottom left, before the version, stays quiet for small errors (grey dot, "Log"); only a serious problem (a crash or a program error) turns it red and blinks slowly for 10 seconds, so it does not distract while you work.
@@ -358,11 +373,11 @@ jobs:
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.txt
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
-              dl/Binocular_1.5.0_mac/Binocular-*-mac.dmg dl/Binocular_1.5.0_mac/Binocular-*-mac-uninstall.pkg \
-              dl/Binocular_1.5.0_windows/installer/win/Output/*.exe
+              dl/Binocular_1.6.0_mac/Binocular-*-mac.dmg dl/Binocular_1.6.0_mac/Binocular-*-mac-uninstall.pkg \
+              dl/Binocular_1.6.0_windows/installer/win/Output/*.exe
             exit 0
           fi
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Binocular ${TAG#v}" \
             --notes-file notes.txt \
-            dl/Binocular_1.5.0_mac/Binocular-*-mac.dmg dl/Binocular_1.5.0_mac/Binocular-*-mac-uninstall.pkg \
-            dl/Binocular_1.5.0_windows/installer/win/Output/*.exe
+            dl/Binocular_1.6.0_mac/Binocular-*-mac.dmg dl/Binocular_1.6.0_mac/Binocular-*-mac-uninstall.pkg \
+            dl/Binocular_1.6.0_windows/installer/win/Output/*.exe
