@@ -45,12 +45,24 @@ juce::Font bn::Fonts::make(const char* face, float em) {
         float heightScale;
     };
 
+    // 2026-12-19 (Bernd: "Typo auf nicht A.I. look ändern"): Atkinson Hyperlegible Next for words and Atkinson
+    // Hyperlegible Mono for numbers replace Mulish and Red Hat Mono. Atkinson was drawn for the Braille Institute so
+    // that similar characters (1 l I, 0 O, 6 8) stay apart, which suits a meter read at a glance in a dark room.
+    // Bernd chose it from rendered comparisons of Mulish, Barlow, IBM Plex, B612, Overpass, Fira Sans, Saira and
+    // Atkinson. Rejected: B612 (gap after the decimal point), Saira (too small at small sizes), Barlow, IBM Plex,
+    // Overpass and Fira (fine, but Bernd preferred Atkinson). FabFilter's own font is not public, so not an option.
+    // The height scale is (ascent + descent) / units per em of each font file (hhea table), 1.3 for both.
     static const Face faces[] = {
-        {"Mulish", BinaryData::MulishRegular_ttf, BinaryData::MulishRegular_ttfSize, 1.255f},
-        {"Mulish SemiBold", BinaryData::MulishSemiBold_ttf, BinaryData::MulishSemiBold_ttfSize, 1.255f},
-        {"Mulish Bold", BinaryData::MulishBold_ttf, BinaryData::MulishBold_ttfSize, 1.255f},
-        {"Red Hat Mono", BinaryData::RedHatMonoMedium_ttf, BinaryData::RedHatMonoMedium_ttfSize, 1.32f},
-        {"Red Hat Mono SemiBold", BinaryData::RedHatMonoSemiBold_ttf, BinaryData::RedHatMonoSemiBold_ttfSize, 1.32f},
+        {"Atkinson", BinaryData::AtkinsonHyperlegibleNextRegular_ttf,
+         BinaryData::AtkinsonHyperlegibleNextRegular_ttfSize, 1.3f},
+        {"Atkinson SemiBold", BinaryData::AtkinsonHyperlegibleNextSemiBold_ttf,
+         BinaryData::AtkinsonHyperlegibleNextSemiBold_ttfSize, 1.3f},
+        {"Atkinson Bold", BinaryData::AtkinsonHyperlegibleNextBold_ttf,
+         BinaryData::AtkinsonHyperlegibleNextBold_ttfSize, 1.3f},
+        {"Atkinson Mono", BinaryData::AtkinsonHyperlegibleMonoMedium_ttf,
+         BinaryData::AtkinsonHyperlegibleMonoMedium_ttfSize, 1.3f},
+        {"Atkinson Mono SemiBold", BinaryData::AtkinsonHyperlegibleMonoSemiBold_ttf,
+         BinaryData::AtkinsonHyperlegibleMonoSemiBold_ttfSize, 1.3f},
     };
     static std::map<std::string, juce::Typeface::Ptr> loaded;
     for (const auto& f : faces) {
@@ -75,24 +87,24 @@ void bn::Fonts::set(float usc) {
     const auto atLeast = [usc](float units) {
         return juce::jmax(6.5f, units * usc);
     };
-    title = make("Mulish Bold", 17 * usc);
-    body = make("Mulish", 9.5f * usc);
-    axis = make("Red Hat Mono", atLeast(7.5f));
-    valueSmall = make("Red Hat Mono SemiBold", 10 * usc);
-    value = make("Red Hat Mono SemiBold", 13 * usc);
-    tabOn = make("Mulish SemiBold", 9.5f * usc);
-    label = make("Mulish SemiBold", 9 * usc);
-    note = make("Mulish", atLeast(8.5f));
-    small = make("Mulish", 9 * usc);
-    tiny = make("Mulish", atLeast(8));
-    knobValue = make("Red Hat Mono", 9.5f * usc);
-    helpTitle = make("Mulish Bold", 14 * usc);
-    help = make("Mulish SemiBold", 11 * usc);
-    meter = make("Red Hat Mono", atLeast(7));
-    valueTiny = make("Red Hat Mono SemiBold", 9 * usc);
-    valueHuge = make("Red Hat Mono SemiBold", 27 * usc);
-    valueLarge = make("Red Hat Mono SemiBold", 20 * usc);
-    caps = make("Mulish SemiBold", atLeast(7.5f));
+    title = make("Atkinson Bold", 17 * usc);
+    body = make("Atkinson", 9.5f * usc);
+    axis = make("Atkinson Mono", atLeast(7.5f));
+    valueSmall = make("Atkinson Mono SemiBold", 10 * usc);
+    value = make("Atkinson Mono SemiBold", 13 * usc);
+    tabOn = make("Atkinson SemiBold", 9.5f * usc);
+    label = make("Atkinson SemiBold", 9 * usc);
+    note = make("Atkinson", atLeast(8.5f));
+    small = make("Atkinson", 9 * usc);
+    tiny = make("Atkinson", atLeast(8));
+    knobValue = make("Atkinson Mono", 9.5f * usc);
+    helpTitle = make("Atkinson Bold", 14 * usc);
+    help = make("Atkinson SemiBold", 11 * usc);
+    meter = make("Atkinson Mono", atLeast(7));
+    valueTiny = make("Atkinson Mono SemiBold", 9 * usc);
+    valueHuge = make("Atkinson Mono SemiBold", 27 * usc);
+    valueLarge = make("Atkinson Mono SemiBold", 20 * usc);
+    caps = make("Atkinson SemiBold", atLeast(7.5f));
     caps.setExtraKerningFactor(0.12f);
 }
 

@@ -67,7 +67,7 @@ melody can be taken for dialog.
   errors (grey dot, "Log"); only serious problems (a crash, an exception) turn it red, blinking slowly for 10 s; its menu exports the log as a file or saves it to the desktop and opens a mail to
   support@dmajorsound.com (nothing is sent by itself; the home folder is written as `~`). Alt-click on the mark adds a
   test entry, Alt-Shift-click a serious one.
-- `fonts/` – Mulish and Red Hat Mono (SIL Open Font License), embedded.
+- `fonts/` – Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono (SIL Open Font License), embedded.
 - `third_party/wdl/` – the FFT.
 
 ## Tests

@@ -50,10 +50,12 @@ if(UNIX AND NOT APPLE AND BN_MINIMAL_X11)
                                                 JUCE_USE_XINPUT=0 JUCE_USE_XRENDER=0)
 endif()
 
-# the plug-in's typefaces (SIL Open Font License, see fonts/): Mulish for text, Red Hat Mono for numbers
+# the plug-in's typefaces (SIL Open Font License, see fonts/): Atkinson Hyperlegible Next for text,
+# Atkinson Hyperlegible Mono for numbers (2026-12-19, Bernd's choice; before: Mulish and Red Hat Mono)
 juce_add_binary_data(BinocularFonts SOURCES
-  fonts/Mulish-Regular.ttf fonts/Mulish-SemiBold.ttf fonts/Mulish-Bold.ttf
-  fonts/RedHatMono-Medium.ttf fonts/RedHatMono-SemiBold.ttf)
+  fonts/AtkinsonHyperlegibleNext-Regular.ttf fonts/AtkinsonHyperlegibleNext-SemiBold.ttf
+  fonts/AtkinsonHyperlegibleNext-Bold.ttf fonts/AtkinsonHyperlegibleMono-Medium.ttf
+  fonts/AtkinsonHyperlegibleMono-SemiBold.ttf)
 set_target_properties(BinocularFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_link_libraries(Binocular PRIVATE BinocularFonts

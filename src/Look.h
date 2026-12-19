@@ -214,11 +214,12 @@ struct Theme {
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
-//  Fonts: Mulish for words, Red Hat Mono for numbers (both embedded in the plug-in). Sizes are set for the current
+//  Fonts: Atkinson Hyperlegible Next for words, Atkinson Hyperlegible Mono for numbers (both embedded in the plug-in;
+//  since 2026-12-19, before Mulish and Red Hat Mono; see Fonts::make for why). Sizes are set for the current
 //  window scale in set(); the sizes below are in layout units of the 680 x 520 window.
 // ---------------------------------------------------------------------------------------------------------------------
 struct Fonts {
-    // words (Mulish)
+    // words (Atkinson Hyperlegible Next)
     juce::Font title{juce::FontOptions()};      // 17  the name in the header
     juce::Font body{juce::FontOptions()};       // 9.5 running text
     juce::Font tabOn{juce::FontOptions()};      // 9.5 a selected tab or button
@@ -230,7 +231,7 @@ struct Fonts {
     juce::Font helpTitle{juce::FontOptions()};  // 14  the help panel's title
     juce::Font help{juce::FontOptions()};       // 11  the help panel's headings
 
-    // numbers (Red Hat Mono)
+    // numbers (Atkinson Hyperlegible Mono)
     juce::Font axis{juce::FontOptions()};        // 7.5 scales
     juce::Font meter{juce::FontOptions()};       // 7   meter scales and channel names
     juce::Font knobValue{juce::FontOptions()};   // 9.5 the value under a knob
