@@ -2,12 +2,14 @@
 //  Binocular - Look.h
 //
 //  The look of Binocular: the color theme (dark, light, colorblind-safe), the fonts, and Canvas, a thin layer over
-//  juce::Graphics that the editor draws everything with.
+//  juce::Graphics that the editor draws everything with. The color values and the font sizes are in Look.cpp.
 // =====================================================================================================================
 
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+
+#include <unordered_map>
 
 namespace bn {
 
@@ -50,6 +52,7 @@ struct Theme {
     // How strongly the fixed footer reds (update note, serious error log entries) are drawn: 1, except in the dark
     // room. 2026-12-16 (Bernd's wish "a dark room mode that never glares"): the shared footer keeps its color
     // #F06E6E in every dmajorsound tool, so in the dark room only its strength is lowered, not the color itself.
+    // (2026-12-23, a bug of 1.6.0: the value was there, but nothing was drawn with it.)
     float glow = 1.0f;
 
     // Fills every color for dark or light mode, optionally with the colorblind-safe signal colors, in one of three
@@ -65,140 +68,7 @@ struct Theme {
     //     (mint good, red too loud), only their brightness drops.
     //   Rejected: a brightness slider (one more control to explain; three fixed looks are easier to pick in a session),
     //   and more entries in the Theme parameter (its range is fixed, old projects would load the wrong value).
-    void set(bool isDark, bool colorblindSafe = false, int lookIndex = 0) {
-        look = lookIndex;
-        glow = 1.0f;
-        if (look == 2)
-            isDark = true;  // the dark room is always dark
-        dark = isDark;
-        if (dark) {
-            bg = 0x121418;
-            panel = 0x1C1F24;
-            panel2 = 0x262A30;
-            line = 0x30343B;
-            grid = 0x24282E;
-            hover = 0x30343B;
-            text = 0xE8EAED;
-            muted = 0x9AA0A8;
-            dim = 0x686E77;
-            mint = 0x8FE3B0;
-            blue = 0x8CC8F2;
-            coral = 0xF59A6B;
-            red = 0xF06E6E;
-            warn = 0xF2B36B;
-            barM = 0xB39DF2;
-            barS = 0x6FA8F2;
-        } else {
-            bg = 0xFFFFFF;
-            panel = 0xFFFFFF;
-            panel2 = 0xFFFFFF;
-            line = 0xDFE3E8;
-            grid = 0xF0F2F5;
-            hover = 0xEAF4FC;
-            text = 0x1C1F24;
-            muted = 0x626870;
-            dim = 0x969BA2;
-            mint = 0x1F9D63;
-            blue = 0x3880C4;
-            coral = 0xE2784A;
-            red = 0xD64848;
-            warn = 0xD48C28;
-            barM = 0x7A5CCB;
-            barS = 0x2F78C8;
-        }
-        accent = 0x8CC8F2;
-        accentText = 0x0F2638;
-        accent2 = 0x2F5675;
-        accent2Text = 0xFFFFFF;
-        if (look == 1 && dark) {
-            // high contrast, dark: black ground, white text, lines that stay visible on a projector
-            bg = 0x000000;
-            panel = 0x0B0C0E;
-            panel2 = 0x1A1C20;
-            line = 0x5C626B;
-            grid = 0x2A2D33;
-            hover = 0x343840;
-            text = 0xFFFFFF;
-            muted = 0xD2D6DB;
-            dim = 0xA9AFB7;
-            mint = 0x5CF2A0;
-            blue = 0x74C6FF;
-            coral = 0xFF9A5C;
-            red = 0xFF5E5E;
-            warn = 0xFFC75C;
-            barM = 0xC8AEFF;
-            barS = 0x5CAEFF;
-            accent = 0x74C6FF;
-            accentText = 0x000000;
-            accent2 = 0x1F4F7A;
-        } else if (look == 1) {
-            // high contrast, light: still pure white surfaces, black text, darker lines and signal colors
-            line = 0x6B7079;
-            grid = 0xC9CDD3;
-            hover = 0xDDEBF8;
-            text = 0x000000;
-            muted = 0x2C3036;
-            dim = 0x4D525A;
-            mint = 0x007A45;
-            blue = 0x0B5CA8;
-            coral = 0xB84A14;
-            red = 0xB51F1F;
-            warn = 0x8F5A00;
-            barM = 0x5A33B3;
-            barS = 0x0B5CA8;
-            accent = 0x0B5CA8;
-            accentText = 0xFFFFFF;
-            accent2 = 0x0B3F6E;
-        } else if (look == 2) {
-            // dark room: near black, text a soft gray (never white), signal colors at about half their strength
-            bg = 0x08090A;
-            panel = 0x0D0E10;
-            panel2 = 0x141619;
-            line = 0x1F2226;
-            grid = 0x16181B;
-            hover = 0x1F2226;
-            text = 0x8C9199;
-            muted = 0x646A72;
-            dim = 0x4A4F56;
-            mint = 0x4F8C68;
-            blue = 0x4F7894;
-            coral = 0x94634B;
-            red = 0x9C4F4F;
-            warn = 0x94784C;
-            barM = 0x6C6096;
-            barS = 0x456C94;
-            accent = 0x34536A;
-            accentText = 0xA9BAC7;
-            accent2 = 0x1E3242;
-            accent2Text = 0x9FAFBB;
-            glow = 0.55f;
-        }
-        if (colorblindSafe) {
-            // Okabe-Ito colors, safe for red-green color blindness: good = sky blue, quiet = purple, louder = yellow,
-            // too loud / out of phase = orange and vermillion
-            if (dark) {
-                mint = 0x56B4E9;
-                blue = 0xCC79A7;
-                coral = 0xE69F00;
-                red = 0xD55E00;
-                warn = 0xF0E442;
-            } else {
-                mint = 0x0072B2;
-                blue = 0xA0507F;
-                coral = 0xC77F00;
-                red = 0xC04A00;
-                warn = 0x9C8200;
-            }
-            // the dark room keeps the colorblind-safe colors apart, only dimmer
-            if (look == 2) {
-                mint = mix(bg, mint, 0.6);
-                blue = mix(bg, blue, 0.6);
-                coral = mix(bg, coral, 0.6);
-                red = mix(bg, red, 0.6);
-                warn = mix(bg, warn, 0.6);
-            }
-        }
-    }
+    void set(bool isDark, bool colorblindSafe = false, int lookIndex = 0);
 
     // 0xRRGGBB plus opacity -> juce::Colour
     static juce::Colour colour(juce::uint32 rgb, float alpha = 1.0f) {
@@ -256,11 +126,38 @@ struct Fonts {
     juce::Font valueTiny{juce::FontOptions()};   // 9   readings in a line
     juce::Font valueSmall{juce::FontOptions()};  // 10
     juce::Font value{juce::FontOptions()};       // 13
-    juce::Font valueLarge{juce::FontOptions()};  // 20  the loudness numbers
-    juce::Font valueHuge{juce::FontOptions()};   // 27  integrated loudness
+    juce::Font valueHuge{juce::FontOptions()};   // 27  the large loudness numbers
 
     void set(float usc);                                 // all fonts for this scale (usc: pixels per layout unit)
     static juce::Font make(const char* face, float em);  // one embedded face at a size
+
+private:
+    float setFor = 0;  // the scale the fonts were made for
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+//  TextWidths: how wide a text is in a font, remembered between frames. Why (2026-12-23, performance): every text is
+//  measured before it is drawn, and measuring means shaping it glyph by glyph; most texts are the same in every frame.
+//  JUCE remembers the shaped text for drawing (Graphics::drawText), but not its width. Rejected: a table shared by all
+//  windows (it would hold fonts after JUCE has shut down).
+// ---------------------------------------------------------------------------------------------------------------------
+class TextWidths {
+public:
+    float of(const juce::Font& font, const juce::String& text);
+
+private:
+    struct Key {
+        juce::Font font;
+        juce::String text;
+
+        bool operator==(const Key& other) const { return text == other.text && font == other.font; }
+    };
+
+    struct Hash {
+        size_t operator()(const Key& key) const;
+    };
+
+    std::unordered_map<Key, float, Hash> widths;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -269,7 +166,8 @@ struct Fonts {
 // ---------------------------------------------------------------------------------------------------------------------
 struct Canvas {
     juce::Graphics& g;
-    float hair;  // one physical pixel
+    float hair;          // one physical pixel
+    TextWidths& widths;  // the window's measured texts
 
     // the color for what follows
     void colour(juce::uint32 rgb, float a = 1.0f) { g.setColour(Theme::colour(rgb, a)); }
@@ -293,6 +191,14 @@ struct Canvas {
     void frame(float x, float y, float w, float h, float r) {
         const float t = hair;
         g.drawRoundedRectangle(x + t / 2, y + t / 2, w - t, h - t, juce::jmin(r, w / 2, h / 2), t);
+    }
+
+    // a box with its outline: every panel, button and field is one
+    void card(float x, float y, float w, float h, float r, juce::uint32 fill, juce::uint32 outline) {
+        colour(fill);
+        box(x, y, w, h, r);
+        colour(outline);
+        frame(x, y, w, h, r);
     }
 
     // circles: filled, and an outline of the given width
@@ -323,9 +229,7 @@ struct Canvas {
     // ---- text, vertically centered on cy: centered on cx (textC), from x (textL), or ending at rx (textR)
 
     // the width a text takes in a font
-    static float width(const juce::Font& f, const juce::String& s) {
-        return juce::GlyphArrangement::getStringWidth(f, s);
-    }
+    float width(const juce::Font& f, const juce::String& s) { return widths.of(f, s); }
 
     void text(const juce::Font& f, const juce::String& s, float x, float cy, juce::Justification j) {
         g.setFont(f);

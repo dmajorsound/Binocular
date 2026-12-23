@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstring>
+#include "Speakers.h"
 
 namespace bn {
 
@@ -33,14 +35,14 @@ constexpr double kReal1 = -9975.06304168, kReal2 = -4122.70207373;
 // Kaiser-windowed sinc cut at the old Nyquist, 16 taps per phase, each phase scaled to a gain of 1.
 void LeqM::prepare(double sampleRate, int nch, bool countLfe) {
     rate = sampleRate;
-    channels = nch < 1 ? 1 : nch > kMaxChannels ? kMaxChannels : nch;
+    channels = nch;
 
     // ---- channel weights, ISO 21727 Table 2: fronts 85 dB (weight 1), surrounds 82 dB (-3 dB, weight 0.5); in 7.1
     // (merged 2026-12-18 with the 7.1 work) all four surrounds, sides and rears alike, as each is set to 82 dB; the
     // subwoofer 85 dB. Layouts: 2 = L R; 6 = L R C LFE Ls Rs; 8 = L R C LFE and four surrounds.
     weight.fill(1.0);
     if (channels >= 6) {
-        weight[3] = countLfe ? 1.0 : 0.0;
+        weight[kLfe] = countLfe ? 1.0 : 0.0;
         for (int c = 4; c < channels; c++)
             weight[(size_t)c] = std::pow(10.0, -3.0 / 10);
     }
@@ -72,87 +74,86 @@ void LeqM::prepare(double sampleRate, int nch, bool countLfe) {
     pair(kPair1Re, kPair1Im, a1d1, a1d0);
     pair(kPair2Re, kPair2Im, a2d1, a2d0);
     const double r1 = warp(-w * kReal1), r2 = warp(-w * kReal2);  // the real poles' frequencies, warped
-    sec[0] = bilinear(0, 1, 0, 1, a1d1, a1d0);                    // s / (s - p1)(s - p1*): the zero at 0 Hz
-    sec[1] = bilinear(0, 0, 1, 1, a2d1, a2d0);
-    sec[2] = bilinear(0, 0, 1, 1, r1 + r2, r1 * r2);
+    section[0] = bilinear(0, 1, 0, 1, a1d1, a1d0);                // s / (s - p1)(s - p1*): the zero at 0 Hz
+    section[1] = bilinear(0, 0, 1, 1, a2d1, a2d0);
+    section[2] = bilinear(0, 0, 1, 1, r1 + r2, r1 * r2);
     gain = 1;
     gain = std::pow(10.0, -responseDb(2000) / 20);
 
     // ---- the upsampler
     const int N = kOver * kTaps;
     const double beta = 7.0, center = (N - 1) / 2.0;
-    auto bessel0 = [](double x) {
-        double s = 1, t = 1;
-        for (int k = 1; k < 30; k++) {
-            t *= (x / (2 * k)) * (x / (2 * k));
-            s += t;
-        }
-        return s;
-    };
-    std::array<double, kOver * kTaps> h{};
+    Upsampler<kTaps, kOver>::Curve h{};
     for (int n = 0; n < N; n++) {
-        const double t = (n - center) / kOver * 1.1;  // in input samples
-        const double sinc = std::fabs(t) < 1e-12 ? 1.0 : std::sin(kPi * t) / (kPi * t);
+        const double t = (n - center) / kOver * 1.1;  // in input samples; never 0, the middle lies between two taps
         const double r = (n - center) / center;
-        h[(size_t)n] = sinc * bessel0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / bessel0(beta);
+        h[(size_t)n] =
+            std::sin(kPi * t) / (kPi * t) * besselI0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / besselI0(beta);
     }
-    for (int ph = 0; ph < kOver; ph++) {
-        double sum = 0;
-        for (int j = 0; j < kTaps; j++)
-            sum += h[(size_t)(j * kOver + ph)];
-        for (int j = 0; j < kTaps; j++)
-            coef[(size_t)(ph * kTaps + j)] = h[(size_t)(j * kOver + ph)] / sum;
-    }
+    upsampler.design(h, kOver);
     reset();
 }
 
 void LeqM::reset() {
-    for (auto& a : hist)
-        a.fill(0);
-    for (auto& a : z)
-        a.fill(0);
-    pos = 0;
+    history.fill({});
+    std::memset(z, 0, sizeof z);
 }
 
-// One sample of every channel: into the upsampler, the four oversampled values through the three sections, squared,
-// weighted by channel, summed. The mean of the four is returned, so a sum over input samples stays a plain mean.
+// One sample of every channel: into the upsampler, the eight oversampled values through the three sections, squared,
+// weighted by channel, summed. The mean of the eight is returned, so a sum over input samples stays a plain mean.
 double LeqM::process(const double* x) {
-    double total = 0;
+    double points[kMaxChannels][kOver] = {};
     for (int c = 0; c < channels; c++) {
-        auto& hs = hist[(size_t)c];
-        hs[(size_t)pos] = x[c];
-        const double wc = weight[(size_t)c];
-        if (wc == 0)
-            continue;
-        auto& st = z[(size_t)c];
-        double acc = 0;
-        for (int ph = 0; ph < kOver; ph++) {
-            const double* cf = coef.data() + ph * kTaps;
-            double v = 0;
-            for (int j = 0; j < kTaps; j++)
-                v += cf[j] * hs[(size_t)((pos - j + kTaps) % kTaps)];
-            // the three sections (transposed direct form II)
-            for (int k = 0; k < 3; k++) {
-                const Biquad& q = sec[(size_t)k];
-                const double y = q.b0 * v + st[(size_t)(2 * k)];
-                st[(size_t)(2 * k)] = q.b1 * v - q.a1 * y + st[(size_t)(2 * k + 1)];
-                st[(size_t)(2 * k + 1)] = q.b2 * v - q.a2 * y;
-                v = y;
-            }
-            v *= gain;
-            acc += v * v;
-        }
-        total += wc * acc / kOver;
+        auto& h = history[(size_t)c];
+        h.push(x[c]);
+        if (weight[(size_t)c] > 0)  // a channel that does not count stays silent
+            upsampler.points(h, points[c]);
     }
-    pos = (pos + 1) % kTaps;
-    return total;
+    return channels == 8 ? filter<8>(points) : channels == 6 ? filter<6>(points) : filter<2>(points);
+}
+
+// Transposed direct form II. Section by section, with the memory of one section in local variables: that way the
+// processor keeps it in its registers over all eight values.
+template <int N>
+double LeqM::filter(const double (&points)[kMaxChannels][kOver]) {
+    double v[kOver][N];
+    for (int p = 0; p < kOver; p++)
+        for (int c = 0; c < N; c++)
+            v[p][c] = points[c][p];
+
+    for (int k = 0; k < kSections; k++) {
+        const Biquad q = section[(size_t)k];
+        double z1[N], z2[N];
+        std::copy_n(z[k][0], N, z1);
+        std::copy_n(z[k][1], N, z2);
+        for (int p = 0; p < kOver; p++)
+            for (int c = 0; c < N; c++) {
+                const double in = v[p][c], y = q.b0 * in + z1[c];
+                z1[c] = q.b1 * in - q.a1 * y + z2[c];
+                z2[c] = q.b2 * in - q.a2 * y;
+                v[p][c] = y;
+            }
+        std::copy_n(z1, N, z[k][0]);
+        std::copy_n(z2, N, z[k][1]);
+    }
+
+    double sum = 0;
+    for (int c = 0; c < N; c++) {
+        double power = 0;
+        for (int p = 0; p < kOver; p++) {
+            const double y = v[p][c] * gain;
+            power += y * y;
+        }
+        sum += weight[(size_t)c] * power / kOver;
+    }
+    return sum;
 }
 
 // the digital sections' gain at a frequency (without the upsampler), dB
 double LeqM::responseDb(double hz) const {
     const std::complex<double> zi = std::polar(1.0, -2 * kPi * hz / (rate * kOver));  // z^-1
     std::complex<double> hTotal = gain;
-    for (const auto& q : sec)
+    for (const auto& q : section)
         hTotal *= (q.b0 + q.b1 * zi + q.b2 * zi * zi) / (1.0 + q.a1 * zi + q.a2 * zi * zi);
     return 20 * std::log10(std::abs(hTotal));
 }

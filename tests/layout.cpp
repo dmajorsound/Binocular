@@ -36,6 +36,19 @@ int main() {
     check("5.1 with side surrounds is 5.1",
           bn::isFivePointOne(juce::AudioChannelSet::channelSetWithChannels(
               {T::left, T::right, T::centre, T::LFE, T::leftSurroundSide, T::rightSurroundSide})));
+    // added 2026-12-23, when the 5.1 map moved to Layout.h from the processor
+    {
+        const auto s = T::create5point1();
+        int idx[6];
+        const T::ChannelType want[6] = {T::left, T::right, T::centre, T::LFE, T::leftSurround, T::rightSurround};
+        bool ok = bn::fivePointOneMap(s, idx);
+        for (int c = 0; ok && c < 6; c++)
+            ok = s.getTypeOfChannel(idx[c]) == want[c];
+        check("5.1: every speaker in its place", ok);
+        check("5.0 plus a height speaker is not 5.1",
+              !bn::isFivePointOne(T::channelSetWithChannels(
+                  {T::left, T::right, T::centre, T::leftSurround, T::rightSurround, T::topMiddle})));
+    }
     check("5.1 is not 7.1", !bn::isSevenPointOne(T::create5point1()));
 
     // JUCE's 7.1 = VST3 7.1 Cine/Music in Nuendo, Reaper, AU "7.1 Surround": sides + rears

@@ -79,16 +79,22 @@ void BinocularProcessor::set(int number, double value) {
     p->endChangeGesture();
 }
 
+void BinocularProcessor::setToDefault(int number) {
+    for (const auto& info : bn::kParams)
+        if (info.number == number)
+            set(number, info.def);
+}
+
 // the parameters translated into what the analyzer needs for one block
 bn::Settings BinocularProcessor::settings() const {
     bn::Settings s;
-    s.bandsIndex = (int)std::floor(get(bn::pBands) + 0.5);
+    s.bandsIndex = choice(bn::pBands);
     s.selectivity = get(bn::pSelectivity);
     s.averagingMs = get(bn::pAveraging);
-    s.hold = (int)std::floor(get(bn::pHold) + 0.5);
-    s.frozen = get(bn::pFreeze) >= 0.5 || transportHold.load();  // switched off, or held while the DAW stands
-    s.measure = (int)std::floor(get(bn::pMeasure) + 0.5);
-    s.span = (int)std::floor(get(bn::pSpan) + 0.5);
+    s.hold = choice(bn::pHold);
+    s.frozen = isOn(bn::pFreeze) || transportHold.load();  // switched off, or held while the DAW stands
+    s.measure = choice(bn::pMeasure);
+    s.span = choice(bn::pSpan);
 
     // 5.1 is measured as a whole: the band pages compare its stereo downmix (the old front / surround switch is gone)
     s.pair = 2;
@@ -97,13 +103,10 @@ bn::Settings BinocularProcessor::settings() const {
     //   ITU-R BS.775   centre and surrounds -3 dB, no LFE
     //   Modern         as Pro Tools' Modern fold-down: surrounds -3 dB, LFE -10 dB (the centre at -3 dB is assumed)
     //   Manual         the user's own values; the LFE all the way down (-40 dB) means off
-    const int dm = (int)std::floor(get(bn::pDownmix) + 0.5);
-    if (dm == 0) {
+    const int downmix = choice(bn::pDownmix);
+    if (downmix < 2) {
         s.dmxCentre = s.dmxSurround = 0.70710678;
-        s.dmxLfe = 0;
-    } else if (dm == 1) {
-        s.dmxCentre = s.dmxSurround = 0.70710678;
-        s.dmxLfe = 0.31622777;
+        s.dmxLfe = downmix == 0 ? 0 : 0.31622777;
     } else {
         s.dmxCentre = std::pow(10.0, get(bn::pDmxCentre) / 20);
         s.dmxSurround = std::pow(10.0, get(bn::pDmxSurround) / 20);
@@ -118,8 +121,6 @@ bn::Settings BinocularProcessor::settings() const {
 // ---------------------------------------------------------------------------------------------------------------------
 //  Channel layouts
 // ---------------------------------------------------------------------------------------------------------------------
-
-// isFivePointOne, sevenPointOneMap, isSevenPointOne: see Layout.h
 
 // stereo (or mono in, stereo out), 5.1 and 7.1 (in = out): the host picks what fits the track, Binocular follows
 // (7.1 added 2026-12-16, Bernd's wish)
@@ -152,6 +153,12 @@ void BinocularProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 // except a mono input copied to the second output (the track stays mono-compatible in a stereo slot).
 template <class Real>
 void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
+    // Numbers too small to hear or show count as 0 here. In digital silence the memory of the filters fades into such
+    // numbers, and a processor works them out up to a hundred times slower: measured without this line, one Binocular
+    // on a silent track took half a processor core instead of 1 to 3 % (2026-12-23, found while tuning the
+    // performance).
+    const juce::ScopedNoDenormals noDenormals;
+
     // the transport: playing or recording, and the position for Timecode mode
     bn::Transport t;
     if (auto* ph = getPlayHead()) {
@@ -161,6 +168,7 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
             t.playing = pos->getIsPlaying() || pos->getIsRecording();
         }
     }
+    position = t.position;
 
     // ---- coupling to the DAW transport (2026-12-16, Bernd's wish)
     // On DAW play, "New measurement": every start of playback starts a new loudness measurement and clears the held
@@ -171,12 +179,12 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
     // forever. Rejected: following the transport always (Binocular is also used on live input, with the DAW stopped).
     if (t.playing)
         transportSeen = true;
-    if (t.playing && !wasPlaying && get(bn::pOnPlay) >= 0.5 && get(bn::pMeasure) < 1.5) {
+    if (t.playing && !wasPlaying && isOn(bn::pOnPlay) && choice(bn::pMeasure) != 2) {
         analyzer.resetLoudness = true;
         analyzer.clearLows = true;
     }
     wasPlaying = t.playing;
-    transportHold = get(bn::pOnStop) >= 0.5 && transportSeen && !t.playing;
+    transportHold = isOn(bn::pOnStop) && transportSeen && !t.playing;
 
     const int n = buffer.getNumSamples();
     if ((int)silence.size() < n * 2)
@@ -184,35 +192,22 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
     const Real* zeros = reinterpret_cast<const Real*>(silence.data());
 
     // the main bus: stereo (mono feeds both sides), 5.1 or 7.1, put in the order L, R, C, LFE, Ls, Rs (7.1: + Lrs, Rrs)
-    // whatever order the host uses (hosts differ: some send L R C LFE Ls Rs, others L C R Ls Rs LFE)
+    // whatever order the host uses (the maps: Layout.h)
     auto mainIn = getBusBuffer(buffer, true, 0);
     const int nMain = mainIn.getNumChannels();
     const auto layout = getChannelLayoutOfBus(true, 0);
-    int map71[8];
+    int map51[6], map71[8];
     const bool isSeven = nMain == 8 && bn::sevenPointOneMap(layout, map71);
-    const bool isSurround = isSeven || (bn::isFivePointOne(layout) && nMain == 6);
-    surround = isSurround;
+    const bool isFive = nMain == 6 && bn::fivePointOneMap(layout, map51);
+    surround = isFive || isSeven;
     sevenOne = isSeven;
     const Real* ch[8] = {zeros, zeros, zeros, zeros, zeros, zeros, zeros, zeros};
     if (isSeven) {
-        // 7.1: in the order L, R, C, LFE, Lss, Rss, Lrs, Rrs (see sevenPointOneMap)
         for (int c = 0; c < 8; c++)
             ch[c] = mainIn.getReadPointer(map71[c]);
-    } else if (isSurround) {
-        using T = juce::AudioChannelSet;
-        const T::ChannelType types[6][2] = {{T::left, T::left},
-                                            {T::right, T::right},
-                                            {T::centre, T::centre},
-                                            {T::LFE, T::LFE},
-                                            {T::leftSurround, T::leftSurroundSide},
-                                            {T::rightSurround, T::rightSurroundSide}};
-        for (int c = 0; c < 6; c++) {
-            int idx = layout.getChannelIndexForType(types[c][0]);
-            if (idx < 0)
-                idx = layout.getChannelIndexForType(types[c][1]);
-            if (idx >= 0 && idx < nMain)
-                ch[c] = mainIn.getReadPointer(idx);
-        }
+    } else if (isFive) {
+        for (int c = 0; c < 6; c++)
+            ch[c] = mainIn.getReadPointer(map51[c]);
     } else {
         ch[0] = nMain > 0 ? mainIn.getReadPointer(0) : zeros;
         ch[1] = nMain > 1 ? mainIn.getReadPointer(1) : ch[0];
@@ -224,6 +219,10 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
         analyzer.process(ch, n, settings(), t);
     } catch (...) {
         bn::logFromAudioThread(bn::kAudioException);
+    }
+    if (analyzer.brokenSamples && !brokenNoted) {
+        bn::logFromAudioThread(bn::kBrokenSamples);
+        brokenNoted = true;
     }
 
     // the audio passes untouched: a mono input goes out on both sides

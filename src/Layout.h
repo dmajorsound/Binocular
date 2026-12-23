@@ -8,17 +8,38 @@
 // =====================================================================================================================
 
 #pragma once
+
+#include <algorithm>
 #include <juce_audio_basics/juce_audio_basics.h>
 
 namespace bn {
 
-// a 5.1 set: L, R, C, LFE and two surrounds (rear or side; hosts name them differently)
-inline bool isFivePointOne(const juce::AudioChannelSet& s) {
+// A 5.1 set: L, R, C, LFE and two surrounds (rear or side; hosts name them differently). The result: the channel index
+// of L, R, C, LFE, Ls, Rs, or nothing if the set is not 5.1. Hosts order them differently, too: some send
+// L R C LFE Ls Rs, others L C R Ls Rs LFE.
+inline bool fivePointOneMap(const juce::AudioChannelSet& s, int (&idx)[6]) {
     using T = juce::AudioChannelSet;
-    return s.size() == 6 && s.getChannelIndexForType(T::left) >= 0 && s.getChannelIndexForType(T::right) >= 0 &&
-           s.getChannelIndexForType(T::centre) >= 0 && s.getChannelIndexForType(T::LFE) >= 0 &&
-           (s.getChannelIndexForType(T::leftSurround) >= 0 || s.getChannelIndexForType(T::leftSurroundSide) >= 0) &&
-           (s.getChannelIndexForType(T::rightSurround) >= 0 || s.getChannelIndexForType(T::rightSurroundSide) >= 0);
+    if (s.size() != 6)
+        return false;
+    const auto at = [&](T::ChannelType t, T::ChannelType otherName) {
+        const int i = s.getChannelIndexForType(t);
+        return i >= 0 ? i : s.getChannelIndexForType(otherName);
+    };
+    const int m[6] = {at(T::left, T::left),
+                      at(T::right, T::right),
+                      at(T::centre, T::centre),
+                      at(T::LFE, T::LFE),
+                      at(T::leftSurround, T::leftSurroundSide),
+                      at(T::rightSurround, T::rightSurroundSide)};
+    if (std::any_of(m, m + 6, [](int i) { return i < 0; }))
+        return false;
+    std::copy(m, m + 6, idx);
+    return true;
+}
+
+inline bool isFivePointOne(const juce::AudioChannelSet& s) {
+    int idx[6];
+    return fivePointOneMap(s, idx);
 }
 
 // A 7.1 set (2026-12-16, Bernd's wish): L, R, C, LFE and four surrounds, two at the sides and two behind.

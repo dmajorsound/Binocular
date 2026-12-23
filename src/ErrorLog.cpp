@@ -188,6 +188,9 @@ void logPoll() {
     const int flags = g_audioFlags.exchange(0);
     if (flags & kAudioException)
         logError(LogKind::bug, "audio", "an unexpected exception in the audio processing (the block was skipped)");
+    // a small error, not a "bug": another plug-in or the DAW caused it (as for the readings, see checkReadings)
+    if (flags & kBrokenSamples)
+        logError(LogKind::error, "audio", "invalid samples from the DAW (not a number); they were measured as silence");
 
     // another DAW (another process) may have written to the log: read it again, about once a second
     const double t = juce::Time::getMillisecondCounterHiRes();
@@ -353,17 +356,6 @@ std::string logReport(const std::string& format, const std::string& host) {
     if (g_entries.empty())
         s << "(no entries)\n";
     return s.toStdString();
-}
-
-std::string logRecent(size_t maxChars) {
-    std::lock_guard<std::mutex> l(g_mu);
-    std::string out;
-    for (auto it = g_entries.rbegin(); it != g_entries.rend(); ++it) {
-        if (out.size() + it->line.size() + 1 > maxChars)
-            break;
-        out = it->line + "\n" + out;
-    }
-    return out;
 }
 
 bool logExport(const std::string& path, const std::string& format, const std::string& host) {

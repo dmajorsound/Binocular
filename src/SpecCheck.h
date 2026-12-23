@@ -18,6 +18,7 @@
 #include <vector>
 #include "Analyzer.h"
 #include "Targets.h"
+#include "Timecode.h"
 
 namespace bn {
 
@@ -43,8 +44,17 @@ struct CheckRow {
 struct SpecResult {
     std::vector<CheckRow> rows;
     Light overall = Light::none;  // the worst light of all rows
-    bool usesDialog = false;      // the programme loudness was judged on the dialog-gated value
 };
+
+// The least share of dialog in a mix (0..1) for its dialog-gated loudness to count: under it, a dialog-gated spec is
+// judged on the full mix. (2026-12-23: this limit stood in the window and in the spec check.)
+inline constexpr double kMinDialogShare = 0.1;
+
+// The widest loudness range (LU) that is still fine: beyond it, quiet parts may get lost. Advice, not a rule of a spec.
+// (2026-12-23: this limit, too, stood in the window and in the spec check.)
+inline double widestRange(const Target& tg) {
+    return tg.film ? 20 : 15;
+}
 
 SpecResult checkSpec(const Analyzer& an, const Target& tg);
 
@@ -80,16 +90,15 @@ std::vector<Outlier> findOutliers(const Analyzer& an, const Target& tg, int* tot
 
 // ---- the whole mix in columns, for the graph (window and PDF)
 struct MixColumn {
-    double lufs = -200;    // mean momentary loudness of the column (-200: nothing measured)
-    double peakDb = -200;  // the highest true peak in the column, dBTP
+    double lufs = kNoReading;    // mean momentary loudness of the column
+    double peakDb = kNoReading;  // the highest true peak in the column, dBTP
 };
 
 // the measured range split into `columns` columns; the slot range covered is returned in first / last
 std::vector<MixColumn> mixColumns(const Analyzer& an, int columns, long long& first, long long& last);
 
 // ---- text helpers shared by the window and the report
-std::string fixed1(double v);                                                   // "-23.4", one decimal
-std::string slotTime(long long slot, int measureMode, int fps, int startHour);  // timecode or measured time
-const char* lightName(Light l);                                                 // "OK", "Check", "Fail", "--"
+std::string fixed1(double v);    // "-23.4", one decimal
+const char* lightName(Light l);  // "OK", "Check", "Fail", "--"
 
 }  // namespace bn

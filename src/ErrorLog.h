@@ -55,7 +55,8 @@ void logError(LogKind kind, const std::string& where, const std::string& what);
 void logFromAudioThread(int code);
 
 enum {
-    kAudioException = 1
+    kAudioException = 1,
+    kBrokenSamples = 2  // the DAW sent samples that are not numbers
 };
 
 // writes what the audio thread reported; re-reads the file if another DAW wrote to it. Not on the audio thread.
@@ -72,8 +73,6 @@ void logMarkSeen();
 
 // the log as text for support: a short header (Binocular version, format, DAW, system) and every entry
 std::string logReport(const std::string& format, const std::string& host);
-// the last entries only (for the mail text), at most maxChars
-std::string logRecent(size_t maxChars);
 // writes logReport to a file; false if it cannot be written
 bool logExport(const std::string& path, const std::string& format, const std::string& host);
 // empties the log

@@ -66,6 +66,15 @@ public:
     double get(int number) const;
     void set(int number, double value);
 
+    // the same for a choice (its index) and for a switch
+    int choice(int number) const { return (int)std::floor(get(number) + 0.5); }
+
+    bool isOn(int number) const { return get(number) >= 0.5; }
+
+    void toggle(int number) { set(number, isOn(number) ? 0 : 1); }
+
+    void setToDefault(int number);
+
     juce::AudioParameterFloat* param(int number) const { return params[number]; }
 
     // The DAW track's name, for the loudness report ("per mix" = per track). 2026-12-16, Bernd's wish for a report:
@@ -84,6 +93,11 @@ public:
     bn::Analyzer analyzer;              // all the measuring (see Analyzer.h)
     std::atomic<bool> surround{false};  // the track is 5.1 or 7.1 (the host's channel layout decides)
     std::atomic<bool> sevenOne{false};  // the track is 7.1 (2026-12-16, Bernd's wish)
+
+    // The DAW position in seconds, as of the last audio block, for the timecode in the window. Why passed on here
+    // (2026-12-23, a bug of 1.6.0): the window asked the host itself, but a host has to answer only during its audio
+    // callback; at any other time the answer may be wrong or end the program.
+    std::atomic<double> position{0.0};
 
     // The DAW has stopped and "On DAW stop: Hold the picture" holds the meter (the window shows "Held").
     // 2026-12-16 (Bernd's wish: couple Binocular to the DAW transport): after Stop the bands and the goniometer fall
@@ -108,6 +122,8 @@ private:
     // the transport of the last block (audio thread only): for "On DAW play" and "On DAW stop"
     bool wasPlaying = false;
     bool transportSeen = false;  // the host has reported playback at least once
+
+    bool brokenNoted = false;  // audio thread only: broken samples are in the error log (once per instance is enough)
 
     // the FFT work of the meter (bands, offset, polarity) off the audio thread; it rests while no window is open
     struct Worker : juce::Thread {

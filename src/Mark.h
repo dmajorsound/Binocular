@@ -1,24 +1,17 @@
 // =====================================================================================================================
 //  Binocular - Mark.h
 //
-//  The dmajorsound mark (the logo in the header) as coverage bitmaps: one hex digit per pixel, 0 = empty,
-//  f = fully covered. Two sizes, 1x (24 x 16) and 2x (48 x 32); the editor picks the one that fits the window scale
-//  and draws it in the theme's text color, so it follows dark and light mode.
+//  The dmajorsound mark (the logo in the footer) as a coverage bitmap: one hex digit per pixel, 0 = empty, f = fully
+//  covered. The editor scales it to the window and draws it in the theme's text color, so it follows dark and light
+//  mode.
 // =====================================================================================================================
 
 #pragma once
 
 namespace bn {
 
-// 1x: 24 x 16 pixels
-inline const char* const kMark1[] = {
-    "0000007fffffefffffefd820", "0000008ffff84ffffc1fffe3", "0000008ffff84ffffc0ffffd", "0000008ffff84ffffc0fffff",
-    "0000008ffff84ffffc0fffff", "0000008ffff84ffffc0fffff", "0000008ffff84ffffc0fffff", "0000008ffff8299996089998",
-    "0016928ffff8000000000000", "06eff48ffff8000000000000", "5ffff48ffff8000000000000", "bffff48ffff8000000000000",
-    "bffff48ffff8000000000000", "9ffff48ffff8000000000000", "1cfff48ffff8000000000000", "006ceefffff7000000000000",
-};
-// 2x: 48 x 32 pixels
-inline const char* const kMark2[] = {
+inline constexpr int kMarkWidth = 48, kMarkHeight = 32;
+inline const char* const kMark[] = {
     "0000000000000bfffffffffffffffffffffffffec9500000", "0000000000000ffffffffffecfffffffffffcefffffe7000",
     "0000000000000ffffffffff309fffffffffa02fffffffc10", "0000000000000ffffffffff207fffffffff900ffffffffc0",
     "0000000000000ffffffffff207fffffffff900fffffffff7", "0000000000000ffffffffff207fffffffff900fffffffffd",

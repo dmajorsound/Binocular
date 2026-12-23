@@ -17,10 +17,9 @@
 //      channel, +3 for two channels); the same sine on one 5.1 surround alone reads 82.0 dB (surrounds count -3 dB)
 //    - the cinema spec rows judge Leq(m), not LUFS
 //
-//  Build and run (from the repository folder):
-//    c++ -O2 -std=c++17 -DWDL_FFT_REALSIZE=8 -Isrc -Ithird_party/wdl tests/reportcheck.cpp src/Analyzer.cpp
-//        src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp third_party/wdl/fft.c -o reportcheck
-//    ./reportcheck [folder for the files]
+//  Build and run, from the repository root (needs the JUCE folder next to it, as the plug-in does):
+//    cmake -S . -B build -DBN_MEASURE_TEST=ON && cmake --build build --config Release --target BinocularReportCheck
+//    build/BinocularReportCheck [folder for the files]
 // =====================================================================================================================
 
 #include <cmath>
@@ -130,6 +129,21 @@ int main(int argc, char** argv) {
     const std::string csv = bn::reportCsv(a, r128, info);
     check(csv.find("\"Test mix, v1\"") != std::string::npos, "CSV: the mix name is quoted (it has a comma)");
     check(csv.find("01:00:00:00,01:02:00:00") != std::string::npos, "CSV: start and end timecode");
+
+    // the layout's name in the report (2026-12-23: 1.6.0 called a 7.1 mix "Stereo")
+    for (const int channels : {2, 6, 8}) {
+        bn::Settings layout;
+        layout.surround = channels > 2;
+        layout.sevenOne = channels == 8;
+        bn::Analyzer mix;
+        mix.prepare(sr, layout);
+        const std::vector<const float*> silent((size_t)channels, l.data());
+        mix.process(silent.data(), bs, layout, tr);
+        const std::string name = channels == 8 ? "7.1" : channels == 6 ? "5.1" : "Stereo";
+        check(bn::reportCsv(mix, r128, info).find("," + name + ",") != std::string::npos,
+              "CSV: names the layout " + name);
+    }
+
     const std::string tl = bn::timelineCsv(a, info);
     int lines = 0;
     for (char c : tl)
