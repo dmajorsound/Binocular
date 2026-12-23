@@ -52,6 +52,7 @@ struct Theme {
     // How strongly the fixed footer reds (update note, serious error log entries) are drawn: 1, except in the dark
     // room. 2026-12-16 (Bernd's wish "a dark room mode that never glares"): the shared footer keeps its color
     // #F06E6E in every dmajorsound tool, so in the dark room only its strength is lowered, not the color itself.
+    // (2026-12-23, a bug of 1.6.0: the value was there, but nothing was drawn with it.)
     float glow = 1.0f;
 
     // Fills every color for dark or light mode, optionally with the colorblind-safe signal colors, in one of three

@@ -55,7 +55,8 @@ void logError(LogKind kind, const std::string& where, const std::string& what);
 void logFromAudioThread(int code);
 
 enum {
-    kAudioException = 1
+    kAudioException = 1,
+    kBrokenSamples = 2  // the DAW sent samples that are not numbers
 };
 
 // writes what the audio thread reported; re-reads the file if another DAW wrote to it. Not on the audio thread.

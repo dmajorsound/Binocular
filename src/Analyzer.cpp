@@ -6,6 +6,8 @@
 
 #include "Analyzer.h"
 
+#include <cmath>
+
 namespace bn {
 
 // Called from prepareToPlay(): a new sample rate or a restart of playback in the host. Everything starts again.
@@ -44,6 +46,12 @@ static void comparedSides(const double* x, const Settings& s, double& left, doub
     }
 }
 
+// Is this a sample that audio can have? Not a number, infinite, or beyond +120 dBFS: something before Binocular is
+// broken.
+static bool isAudio(double sample) {
+    return std::abs(sample) <= 1e6;  // false for "not a number", too
+}
+
 // One block of audio (audio thread): settings that changed, then every sample through the parts, then the results for
 // the editor.
 template <class Real>
@@ -61,8 +69,15 @@ void Analyzer::process(const Real* const* ch, int n, const Settings& s, const Tr
         totalMeter.beginBlock(s, n, clear);
         double x[kMaxCh] = {};
         for (int i = 0; i < n; i++) {
-            for (int c = 0; c < channelsIn; c++)
+            for (int c = 0; c < channelsIn; c++) {
                 x[c] = (double)ch[c][i];
+                // A broken sample counts as silence (2026-12-23, a bug of 1.6.0): the filters and averages remember
+                // what came in, so a single one left every reading empty until the next reset.
+                if (!isAudio(x[c])) {
+                    x[c] = 0;
+                    brokenSamples = true;
+                }
+            }
 
             // a tiny alternating offset keeps the averages and filters out of slow denormal numbers
             denormal = -denormal;

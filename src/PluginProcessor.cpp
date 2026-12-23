@@ -168,6 +168,7 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
             t.playing = pos->getIsPlaying() || pos->getIsRecording();
         }
     }
+    position = t.position;
 
     // ---- coupling to the DAW transport (2026-12-16, Bernd's wish)
     // On DAW play, "New measurement": every start of playback starts a new loudness measurement and clears the held
@@ -218,6 +219,10 @@ void BinocularProcessor::process(juce::AudioBuffer<Real>& buffer) {
         analyzer.process(ch, n, settings(), t);
     } catch (...) {
         bn::logFromAudioThread(bn::kAudioException);
+    }
+    if (analyzer.brokenSamples && !brokenNoted) {
+        bn::logFromAudioThread(bn::kBrokenSamples);
+        brokenNoted = true;
     }
 
     // the audio passes untouched: a mono input goes out on both sides

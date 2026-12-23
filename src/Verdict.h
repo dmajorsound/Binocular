@@ -30,7 +30,7 @@ struct Verdict {
     Line loudness, truePeak, range;
 
     juce::String head;      // "On target", "Too loud" ...
-    juce::String distance;  // "+0.3 LU" from the target, or why there is none yet
+    juce::String distance;  // "+0.3 LU" from the target, for cinema the Leq(m), or why there is none yet
     bool onDialog = false;  // the target judges the dialog, and enough dialog was found
 };
 

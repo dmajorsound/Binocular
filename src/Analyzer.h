@@ -66,6 +66,8 @@ public:
     std::atomic<bool> clearLows{false};      // the held lows start again
     std::atomic<bool> resetLoudness{false};  // a new loudness measurement
 
+    bool brokenSamples = false;  // samples that are not numbers came in (audio thread only)
+
     double sampleRate = 48000;
 
     // ---- the whole loudness measurement, slot by slot (slot: as Settings::measure counts them)

@@ -44,8 +44,9 @@ const char* measureName(int measureMode) {
     return measureMode == 0 ? "Always" : measureMode == 2 ? "Timecode" : "Playback";
 }
 
+// (2026-12-23, a bug of 1.6.0: a 7.1 mix was called "Stereo", the name had not grown along with the 7.1 support)
 const char* formatName(const Analyzer& an) {
-    return an.channels == 6 ? "5.1" : "Stereo";
+    return an.channels == 8 ? "7.1" : an.channels == 6 ? "5.1" : "Stereo";
 }
 
 int dialogPercent(const Analyzer& an) {

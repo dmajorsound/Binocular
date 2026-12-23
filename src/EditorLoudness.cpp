@@ -487,12 +487,9 @@ void BinocularEditor::drawLoudnessLine(Canvas& c, float left, float right) {
     c.colour(th.muted);
     c.textR(fonts.tiny, measured, right, y);
 
-    double position = 0;
-    if (auto* playHead = proc.getPlayHead())
-        if (const auto info = playHead->getPosition())
-            position = info->getTimeInSeconds().orFallback(0.0);
     const int fps = frameRate();
-    const String code = bn::timecode(position, fps, startHour()), label = String("TC ") + kFpsNames[fps] + " ";
+    const String code = bn::timecode(proc.position.load(), fps, startHour()),
+                 label = String("TC ") + kFpsNames[fps] + " ";
     const float codeRight = right - measuredW - 16 * usc;
     const float w = c.width(fonts.valueTiny, code) + c.width(fonts.tiny, label);
     listBox(List::timecode) = {codeRight - w, top, w, h};

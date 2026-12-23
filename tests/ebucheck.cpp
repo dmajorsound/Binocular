@@ -320,21 +320,23 @@ int main() {
         check("TP fs/4 45 deg (amplitude -6.02)", r.TP, -6.02, .4, .2);
     }
 
-    // A broken sample from another plug-in ("not a number") must not end the program, and after a reset the meter reads
-    // right again (2026-12-23: before, such a sample made the loudness histogram write outside its memory).
+    // A broken sample from another plug-in ("not a number") must not end the program, and the meter reads right
+    // again by itself (2026-12-23: before, such a sample made the loudness histogram write outside its memory, and
+    // every reading stayed empty until a reset).
     {
         bn::Analyzer a;
         run(48000, {}, false, [](double, double* c) { c[0] = c[1] = std::nan(""); }, 1, 0, &a);
-        a.resetLoudness = true;
+        check("broken samples are noticed", a.brokenSamples, 1, 0, 0);
         bn::Settings st;
         st.measure = 0;
-        std::vector<float> tone(48000 * 2);
+        // 20 s in all: the few blocks half silence, half tone at the start must not weigh in the integrated value
+        std::vector<float> tone(48000 * 10);
         for (size_t i = 0; i < tone.size(); i++)
             tone[i] = (float)(std::pow(10, -23.0 / 20) * std::sin(2 * M_PI * 1000 * (double)i / 48000));
         const float* ch[2] = {tone.data(), tone.data()};
         for (int block = 0; block < 2; block++)  // the integrated value follows one block later
             a.process(ch, (int)tone.size(), st, {});
-        check("broken sample, then reset: I (-23 dBFS)", a.integrated, -23, .1, .1);
+        check("after broken samples: I (-23 dBFS)", a.integrated, -23, .1, .1);
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;

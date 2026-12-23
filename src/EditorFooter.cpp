@@ -74,7 +74,7 @@ void BinocularEditor::drawFooter(Canvas& c) {
 // the dot of a note: full, or as a ring (while it blinks, or while a download fills it up)
 void BinocularEditor::noteDot(Canvas& c, float cx, float cy, bool full) {
     const float r = 3.5f * usc;
-    c.colour(kNoteRed);
+    c.colour(kNoteRed, th.glow);  // softer in the dark room (why: Theme::glow)
     if (full)
         c.disc(cx, cy, r);
     else
@@ -110,7 +110,7 @@ float BinocularEditor::drawLogNote(Canvas& c, float x, float y) {
     if (severe > 0) {
         const bool blinkedOff = now < blinkUntil && (int)std::floor(now / 800.0) % 2 == 1;  // every other 0.8 s
         noteDot(c, dotX, y, !blinkedOff);
-        c.colour(noteTextColour());
+        c.colour(noteTextColour(), th.glow);
     } else {
         const bool hot = hover == hLog;
         c.colour(hot ? th.text : th.muted);
@@ -153,7 +153,7 @@ void BinocularEditor::drawUpdateNote(Canvas& c, float right, float y) {
     const float w = c.width(fonts.note, text), x = right - w - 11 * usc;
     addHit(hUpdate, x - 4 * usc, y - 9 * usc, w + 19 * usc, 18 * usc);
     noteDot(c, x + 3.5f * usc, y, full);
-    c.colour(noteTextColour());
+    c.colour(noteTextColour(), th.glow);
     c.textL(fonts.note, text, x + 11 * usc, y);
 }
 

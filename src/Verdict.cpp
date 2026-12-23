@@ -101,15 +101,18 @@ Verdict judge(const Analyzer& an, const Target& tg, const Theme& th, bool live, 
              th.dim};
         v.distance = w.detail;
     } else {
-        if (tg.leqMax != 0)
-            // cinema (2026-12-18): judged on Leq(m) in the spec check, so the LUFS value is only shown
-            w = {"Not judged",
-                 "cinema is judged in Leq(m) (" + (an.leqm > -100 ? oneDecimal(an.leqm) + " dB" : String("--")) +
-                     "), see the spec check",
-                 th.dim};
-        else
+        if (tg.leqMax != 0) {
+            // cinema (2026-12-18): judged on Leq(m) in the spec check, so the LUFS value is only shown. The strip shows
+            // the Leq(m) here (2026-12-23, a bug of 1.6.0: it showed the distance to -23 LUFS, a target that cinema
+            // does not have). Rejected: "Leq(m) 82.9 dB", which pushes the spec light into the integrated value; the
+            // name is in the spec check and in the sentence on hover.
+            const String leq = an.leqm > -100 ? oneDecimal(an.leqm) + " dB" : String("--");
+            w = {"Not judged", "cinema is judged in Leq(m) (" + leq + "), see the spec check", th.dim};
+            v.distance = leq;
+        } else {
             w = tg.dialog ? judgeDialogSpec(dev, v.onDialog, tg, th) : judgeFullMixSpec(dev, tg, th);
-        v.distance = (v.onDialog ? "dialog " : "") + signedDecimal(dev) + " LU";
+            v.distance = (v.onDialog ? "dialog " : "") + signedDecimal(dev) + " LU";
+        }
     }
 
     v.head = w.head;
