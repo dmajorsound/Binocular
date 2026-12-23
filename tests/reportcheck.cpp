@@ -17,10 +17,9 @@
 //      channel, +3 for two channels); the same sine on one 5.1 surround alone reads 82.0 dB (surrounds count -3 dB)
 //    - the cinema spec rows judge Leq(m), not LUFS
 //
-//  Build and run (from the repository folder):
-//    c++ -O2 -std=c++17 -DWDL_FFT_REALSIZE=8 -Isrc -Ithird_party/wdl tests/reportcheck.cpp src/Analyzer.cpp
-//        src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp third_party/wdl/fft.c -o reportcheck
-//    ./reportcheck [folder for the files]
+//  Build and run, from the repository root (needs the JUCE folder next to it, as the plug-in does):
+//    cmake -S . -B build -DBN_MEASURE_TEST=ON && cmake --build build --config Release --target BinocularReportCheck
+//    build/BinocularReportCheck [folder for the files]
 // =====================================================================================================================
 
 #include <cmath>

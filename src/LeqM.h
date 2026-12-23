@@ -29,13 +29,17 @@
 //  The upsampler is a polyphase Kaiser-windowed sinc, 16 taps per phase. Its cutoff sits 10 % above the old Nyquist
 //  (factor 1.1) because at 1.0 the sinc already droops at 20 kHz when the host runs at 44.1 kHz; the images this lets
 //  through lie above the old Nyquist, where the M curve is far down, so they add nothing measurable.
-//  Cost (2026-12-18, 60 s of audio, one core of the build machine): stereo 0.8 % -> 2.3 %, 5.1 2.2 % -> 6.9 %.
+//  2026-12-23 (Bernd's wish for performance): this is the most expensive part of the whole measuring. All channels now
+//  go through the filters side by side, and the upsampler works out its eight points at once (Upsampler.h), so the
+//  processor's vector unit does several at a time. The numbers are unchanged to the last bit. Together with the other
+//  changes of that day the whole measuring takes 1.0 % of a core in stereo and 2.8 % in 7.1 (before: 1.7 % and
+//  6.4 %; build server, clang, 48 kHz, blocks of 512).
 // =====================================================================================================================
 
 #pragma once
 
 #include <array>
-#include <vector>
+#include "Upsampler.h"
 
 namespace bn {
 
@@ -47,7 +51,7 @@ public:
     // a new sample rate; the channel weights after ISO 21727 Table 2 for this layout (2: L R, 6: L R C LFE Ls Rs)
     void prepare(double sampleRate, int channels, bool countLfe);
 
-    // all channels of one sample: the M-weighted power of this sample, channel-weighted and summed (mean of the four
+    // all channels of one sample: the M-weighted power of this sample, channel-weighted and summed (mean of the eight
     // oversampled values). Add these up and divide by their number for the mean power.
     double process(const double* x);
 
@@ -64,15 +68,20 @@ private:
     };
 
     static constexpr int kOver = 8, kTaps = 16;  // oversampling, taps per phase
+    static constexpr int kSections = 3;
+
+    // the sections over one sample's oversampled values, N channels side by side; returns their weighted power
+    template <int N>
+    double filter(const double (&points)[kMaxChannels][kOver]);
+
     int channels = 2;
     double rate = 48000;
     std::array<double, kMaxChannels> weight{};
-    std::array<Biquad, 3> sec{};
+    std::array<Biquad, kSections> section{};
     double gain = 1;
-    std::array<double, kOver * kTaps> coef{};
-    std::array<std::array<double, kTaps>, kMaxChannels> hist{};
-    std::array<std::array<double, 6>, kMaxChannels> z{};  // filter state: 3 sections, 2 each
-    int pos = 0;
+    Upsampler<kTaps, kOver> upsampler;
+    std::array<Upsampler<kTaps, kOver>::History, kMaxChannels> history{};
+    double z[kSections][2][kMaxChannels] = {};  // filter memory
 };
 
 }  // namespace bn

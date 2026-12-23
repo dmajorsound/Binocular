@@ -66,6 +66,13 @@ public:
     double get(int number) const;
     void set(int number, double value);
 
+    // the same for a choice (its index) and for a switch
+    int choice(int number) const { return (int)std::floor(get(number) + 0.5); }
+
+    bool isOn(int number) const { return get(number) >= 0.5; }
+
+    void toggle(int number) { set(number, isOn(number) ? 0 : 1); }
+
     juce::AudioParameterFloat* param(int number) const { return params[number]; }
 
     // The DAW track's name, for the loudness report ("per mix" = per track). 2026-12-16, Bernd's wish for a report:

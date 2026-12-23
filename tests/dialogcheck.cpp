@@ -21,9 +21,9 @@
 //    - limits: cases where it is known to go wrong or to be borderline; printed, never failing, so the
 //      numbers can be watched when the detector is changed
 //
-//  Build and run, from the repository root:
-//    c++ -O2 -std=c++17 -DWDL_FFT_REALSIZE=8 -Isrc -Ithird_party/wdl \
-//        tests/dialogcheck.cpp src/Analyzer.cpp third_party/wdl/fft.c -o dialogcheck && ./dialogcheck
+//  Build and run, from the repository root (needs the JUCE folder next to it, as the plug-in does):
+//    cmake -S . -B build -DBN_MEASURE_TEST=ON && cmake --build build --config Release --target BinocularDialogCheck
+//    build/BinocularDialogCheck
 // =====================================================================================================================
 
 #include "Analyzer.h"

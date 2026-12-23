@@ -11,9 +11,9 @@
 //  Cases 7 and 8 need the EBU's own recordings and are not part of it. Exits with 1 if anything fails.
 //  The GitHub build runs it before anything is released (2026-12-16; before, it was only run by hand).
 //
-//  Build and run, from the repository root:
-//    c++ -O2 -std=c++17 -DWDL_FFT_REALSIZE=8 -Isrc -Ithird_party/wdl \
-//        tests/ebucheck.cpp src/Analyzer.cpp third_party/wdl/fft.c -o ebucheck && ./ebucheck
+//  Build and run, from the repository root (needs the JUCE folder next to it, as the plug-in does):
+//    cmake -S . -B build -DBN_MEASURE_TEST=ON && cmake --build build --config Release --target BinocularEbuCheck
+//    build/BinocularEbuCheck
 // =====================================================================================================================
 
 #include "Analyzer.h"
@@ -318,6 +318,23 @@ int main() {
             },
             1);
         check("TP fs/4 45 deg (amplitude -6.02)", r.TP, -6.02, .4, .2);
+    }
+
+    // A broken sample from another plug-in ("not a number") must not end the program, and after a reset the meter reads
+    // right again (2026-12-23: before, such a sample made the loudness histogram write outside its memory).
+    {
+        bn::Analyzer a;
+        run(48000, {}, false, [](double, double* c) { c[0] = c[1] = std::nan(""); }, 1, 0, &a);
+        a.resetLoudness = true;
+        bn::Settings st;
+        st.measure = 0;
+        std::vector<float> tone(48000 * 2);
+        for (size_t i = 0; i < tone.size(); i++)
+            tone[i] = (float)(std::pow(10, -23.0 / 20) * std::sin(2 * M_PI * 1000 * (double)i / 48000));
+        const float* ch[2] = {tone.data(), tone.data()};
+        for (int block = 0; block < 2; block++)  // the integrated value follows one block later
+            a.process(ch, (int)tone.size(), st, {});
+        check("broken sample, then reset: I (-23 dBFS)", a.integrated, -23, .1, .1);
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;

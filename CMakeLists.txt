@@ -17,6 +17,17 @@ if(APPLE)
   list(APPEND BN_FORMATS AU)
 endif()
 
+# the source files, once for every target (2026-12-23: before, four lists had to be kept the same)
+#   BN_MEASURE_SOURCES  the measuring, the spec check and the report: plain C++, no JUCE
+#   BN_PLUGIN_SOURCES   the plug-in and its window
+set(BN_MEASURE_SOURCES
+  src/Analyzer.cpp src/BandAnalyzer.cpp src/DialogDetector.cpp src/HistoryGraph.cpp src/KWeighting.cpp src/LeqM.cpp
+  src/LoudnessMeter.cpp src/PdfPage.cpp src/Report.cpp src/ReportPdf.cpp src/Scopes.cpp src/SpecCheck.cpp
+  src/Timecode.cpp src/TotalMeter.cpp src/TruePeak.cpp
+  third_party/wdl/fft.c)
+set(BN_PLUGIN_SOURCES
+  src/PluginProcessor.cpp src/PluginEditor.cpp src/PluginEditorLoudness.cpp src/UpdateCheck.cpp src/ErrorLog.cpp)
+
 juce_add_plugin(Binocular
   COMPANY_NAME "dmajorsound"
   COMPANY_WEBSITE "https://dmajorsound.com"
@@ -34,10 +45,7 @@ juce_add_plugin(Binocular
   AU_MAIN_TYPE kAudioUnitType_Effect
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(Binocular PRIVATE
-  src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp src/ErrorLog.cpp
-  src/PluginEditorLoudness.cpp src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp
-  third_party/wdl/fft.c)
+target_sources(Binocular PRIVATE ${BN_PLUGIN_SOURCES} ${BN_MEASURE_SOURCES})
 target_include_directories(Binocular PRIVATE src third_party/wdl)
 
 target_compile_definitions(Binocular PUBLIC
@@ -96,14 +104,11 @@ endif()
 #   BinocularEbuCheck     the loudness meter against the EBU test cases (Tech 3341 / 3342), plus 5.1 and 7.1
 #   BinocularDialogCheck  the dialog detector on synthetic speech, music and noise (tests/dialogcheck.cpp)
 #   BinocularReportCheck  spec check, outliers, report (PDF / CSV) and Leq(m) against ISO 21727 (tests/reportcheck.cpp)
-# 2026-12-18 (merge with the loudness report): the Analyzer now needs LeqM.cpp, and the report test needs SpecCheck
-# and Report, so all three tests link the same measuring sources (plain C++, no JUCE).
 option(BN_MEASURE_TEST "Build the loudness and dialog self-tests" OFF)
 if(BN_MEASURE_TEST)
   foreach(t EbuCheck DialogCheck ReportCheck)
     string(TOLOWER ${t} src)
-    add_executable(Binocular${t} tests/${src}.cpp src/Analyzer.cpp src/LeqM.cpp src/SpecCheck.cpp src/Report.cpp
-                   third_party/wdl/fft.c)
+    add_executable(Binocular${t} tests/${src}.cpp ${BN_MEASURE_SOURCES})
     target_include_directories(Binocular${t} PRIVATE src third_party/wdl)
     target_compile_definitions(Binocular${t} PRIVATE WDL_FFT_REALSIZE=8 _USE_MATH_DEFINES)
   endforeach()
@@ -126,10 +131,7 @@ endif()
 option(BN_SHOTS "Build the screenshot tool" OFF)
 if(BN_SHOTS)
   juce_add_gui_app(BinocularShots PRODUCT_NAME "BinocularShots")
-  target_sources(BinocularShots PRIVATE tools/screenshots.cpp
-    src/PluginProcessor.cpp src/PluginEditor.cpp src/Analyzer.cpp src/UpdateCheck.cpp src/ErrorLog.cpp
-    src/PluginEditorLoudness.cpp src/SpecCheck.cpp src/Report.cpp src/LeqM.cpp
-    third_party/wdl/fft.c)
+  target_sources(BinocularShots PRIVATE tools/screenshots.cpp ${BN_PLUGIN_SOURCES} ${BN_MEASURE_SOURCES})
   target_include_directories(BinocularShots PRIVATE src third_party/wdl)
   target_compile_definitions(BinocularShots PRIVATE WDL_FFT_REALSIZE=8 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
     JUCE_STANDALONE_APPLICATION=1 JucePlugin_Name="Binocular" JucePlugin_VersionString="${PROJECT_VERSION}"

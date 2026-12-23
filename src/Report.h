@@ -44,4 +44,9 @@ std::string reportPdf(const Analyzer& an, const Target& tg, const ReportInfo& in
 // 0 v3"); "Binocular" when nothing is left
 std::string reportFileStem(const std::string& mixName);
 
+// ---- shared by the CSV and the PDF
+const char* measureName(int measureMode);    // "Always", "Playback", "Timecode"
+const char* formatName(const Analyzer& an);  // the track's format
+int dialogPercent(const Analyzer& an);       // how much of the measurement is dialog, rounded
+
 }  // namespace bn

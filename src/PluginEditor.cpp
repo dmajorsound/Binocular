@@ -1561,7 +1561,7 @@ void BinocularEditor::drawLoudness(bn::Canvas& c) {
             c.vline(xm, gy0, gh);
             const int st = (newest + 1 + k) % N;
             const double e = an.stepEnergy[(size_t)st], cnt = an.stepCount[(size_t)st];
-            const double secsAgo = (N - 1 - k) * (bn::Analyzer::spanSlots(span) / (double)N) * 0.1;
+            const double secsAgo = (N - 1 - k) * (bn::HistoryGraph::spanSlots(span) / (double)N) * 0.1;
             const int sa = (int)std::floor(secsAgo + 0.5);
             const String when = sa == 0      ? String("now")
                                 : sa >= 3600 ? String::formatted("-%d:%02d:%02d", sa / 3600, sa / 60 % 60, sa % 60)
