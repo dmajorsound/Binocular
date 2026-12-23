@@ -79,6 +79,12 @@ void BinocularProcessor::set(int number, double value) {
     p->endChangeGesture();
 }
 
+void BinocularProcessor::setToDefault(int number) {
+    for (const auto& info : bn::kParams)
+        if (info.number == number)
+            set(number, info.def);
+}
+
 // the parameters translated into what the analyzer needs for one block
 bn::Settings BinocularProcessor::settings() const {
     bn::Settings s;

@@ -59,7 +59,7 @@ const char* lightName(Light l) {
 //  The spec check
 // ---------------------------------------------------------------------------------------------------------------------
 //
-// One function per row. The rules are the window's verdicts (PluginEditor.cpp, computeVerdicts) written as rows; they
+// One function per row. The rules are the window's verdict (Verdict.cpp) written as rows; they
 // were moved here, not changed: within the tolerance is green, outside red, except the music services, which turn a
 // loud master down instead of rejecting it (amber). A dialog-gated spec with too little dialog found (under 10 %)
 // judges the full mix and shows amber at best, because the value the spec asks for is not really known.
@@ -159,7 +159,7 @@ CheckRow shortTermRow(const Analyzer& an, const Target& tg) {
 
 // loudness range: Binocular's own advice (15 LU, 20 LU for film), never a fail
 CheckRow rangeRow(const Analyzer& an, const Target& tg) {
-    const double most = tg.film ? 20 : 15;
+    const double most = widestRange(tg);
     CheckRow r = emptyRow("Loudness range", "max " + tolText(most) + " LU (advice)", "needs a few seconds");
     if (an.range < 0)
         return r;

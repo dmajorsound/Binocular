@@ -26,7 +26,12 @@ set(BN_MEASURE_SOURCES
   src/Timecode.cpp src/TotalMeter.cpp src/TruePeak.cpp
   third_party/wdl/fft.c)
 set(BN_PLUGIN_SOURCES
-  src/PluginProcessor.cpp src/PluginEditor.cpp src/PluginEditorLoudness.cpp src/UpdateCheck.cpp src/ErrorLog.cpp)
+  src/PluginProcessor.cpp src/PluginEditor.cpp
+  src/EditorBands.cpp src/EditorControls.cpp src/EditorFooter.cpp src/EditorHeader.cpp src/EditorInput.cpp
+  src/EditorLoudness.cpp src/EditorPanels.cpp src/EditorReport.cpp src/EditorScopes.cpp src/EditorSpecCheck.cpp
+  src/EditorStatus.cpp src/EditorWholeMix.cpp src/EditorWidgets.cpp
+  src/AfterglowTrace.cpp src/Look.cpp src/Verdict.cpp
+  src/ErrorLog.cpp src/UpdateCheck.cpp)
 
 juce_add_plugin(Binocular
   COMPANY_NAME "dmajorsound"

@@ -355,17 +355,6 @@ std::string logReport(const std::string& format, const std::string& host) {
     return s.toStdString();
 }
 
-std::string logRecent(size_t maxChars) {
-    std::lock_guard<std::mutex> l(g_mu);
-    std::string out;
-    for (auto it = g_entries.rbegin(); it != g_entries.rend(); ++it) {
-        if (out.size() + it->line.size() + 1 > maxChars)
-            break;
-        out = it->line + "\n" + out;
-    }
-    return out;
-}
-
 bool logExport(const std::string& path, const std::string& format, const std::string& host) {
     const juce::File f(juce::String::fromUTF8(path.c_str()));
     f.getParentDirectory().createDirectory();

@@ -31,12 +31,28 @@ void setUpdateFolder(const std::string& folder, bool remember = true);
 
 // downloads the installer in the background; installAfter: open it as soon as it is there
 void updateDownloadStart(bool installAfter);
-// 0 idle, 1 downloading, 2 there (path), 3 failed (err: why, in words for the footer)
-// progress: 0..1, or -1 while the size is unknown
-int updateDownloadState(double* progress, std::string* path, std::string* err);
-// why the last download failed, as a number for the footer: 1 no connection, 2 GitHub answered with an error,
-// 3 nothing came for 30 s, 4 it arrived incomplete, 5 the folder cannot be written to
-int updateDownloadError();
+
+enum class DownloadState {
+    idle,
+    running,
+    done,   // the file is there (path)
+    failed  // updateDownloadError() says why; err: the same in words, for the log
+};
+
+// each pointer may be left out; progress: 0..1, or -1 while the size is unknown
+DownloadState updateDownloadState(double* progress = nullptr, std::string* path = nullptr, std::string* err = nullptr);
+
+enum class DownloadError {
+    none,
+    noConnection,
+    serverError,  // GitHub answered with an error
+    stalled,      // nothing came for 30 seconds
+    incomplete,
+    cannotWrite  // the download folder cannot be written to
+};
+
+// why the last download failed
+DownloadError updateDownloadError();
 // called regularly on the message thread: opens the installer once a "download and install" has arrived
 void updatePoll();
 

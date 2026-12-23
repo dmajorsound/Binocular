@@ -15,13 +15,13 @@ int main(int argc, char** argv) {
     bn::setUpdateFolder(argv[2], false);
     bn::updateSetAssetForTest(argv[1]);
     bn::updateDownloadStart(false);
-    double prog = 0;
     std::string path, err;
-    int st = 1;
-    for (int i = 0; i < 1800 && (st = bn::updateDownloadState(&prog, &path, &err)) == 1; i++)
+    auto state = bn::DownloadState::running;
+    for (int i = 0; i < 1800 && (state = bn::updateDownloadState(nullptr, &path, &err)) == bn::DownloadState::running;
+         i++)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    if (st != 2) {
-        fprintf(stderr, "download failed (state %d): %s\n", st, err.c_str());
+    if (state != bn::DownloadState::done) {
+        fprintf(stderr, "download failed (state %d): %s\n", (int)state, err.c_str());
         return 1;
     }
     const juce::int64 size = juce::File(path).getSize();

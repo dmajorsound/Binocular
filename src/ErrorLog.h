@@ -72,8 +72,6 @@ void logMarkSeen();
 
 // the log as text for support: a short header (Binocular version, format, DAW, system) and every entry
 std::string logReport(const std::string& format, const std::string& host);
-// the last entries only (for the mail text), at most maxChars
-std::string logRecent(size_t maxChars);
 // writes logReport to a file; false if it cannot be written
 bool logExport(const std::string& path, const std::string& format, const std::string& host);
 // empties the log

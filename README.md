@@ -49,17 +49,27 @@ melody can be taken for dialog.
 
 ## Code
 
-- `src/Analyzer.*` – the measuring. The audio thread does loudness, true peak, dialog detection and the input
-  history; a worker thread does the FFT work (and rests while no window is open): multiband correlation and mono loss from an FFT cross-spectrum
-  (long FFT for the bass, short FFT for the rest), time offset and polarity (GCC-PHAT), the goniometer buffer, and
-  loudness (ITU-R BS.1770-4 K-weighting, momentary, short-term, integrated with the EBU R128 gates, loudness range
-  after EBU Tech 3342, true peak with 4x oversampling (24 taps per phase, Kaiser window) and the peak between
-  the oversampled points, a 5-hour timeline of 100 ms slots for timecode measuring,
-  dialog detection for the dialog-gated value), in stereo, 5.1 and 7.1.
-- `src/PluginProcessor.*` – parameters (IDs `s1` … `s24`, `s1` … `s13` as since the first version; `s4`, the sidechain switch, is
-  gone), state, audio buses (stereo, 5.1 or 7.1).
+Every file starts with a description of what it does. The measuring part (up to `Report`) knows nothing about the window.
+
+- `src/Analyzer.*` – the measuring: one block of audio on its way through the parts below. The audio thread does loudness,
+  true peak, dialog detection and the input history; a worker thread does the FFT work (and rests while no window is open).
+  `src/Readings.h` holds what is measured, `src/Settings.h` what the measuring needs to know.
+  - `src/BandAnalyzer.*` – correlation and mono loss per band from an FFT cross-spectrum (long FFT for the bass, short FFT
+    for the rest), time offset and polarity (GCC-PHAT); `src/TotalMeter.*` – the same for the full signal.
+  - `src/LoudnessMeter.*` – loudness (ITU-R BS.1770-4 with `src/KWeighting.*`, momentary, short-term, integrated with the
+    EBU R128 gates in `src/GatingHistogram.h`, loudness range after EBU Tech 3342), in stereo, 5.1 and 7.1.
+  - `src/TruePeak.*` – true peak with 4x oversampling (24 taps per phase, Kaiser window, `src/Upsampler.h`) and the peak
+    between the oversampled points.
+  - `src/LeqM.*` – Leq(m) for cinema; `src/DialogDetector.*` – dialog detection for the dialog-gated value.
+  - `src/Timeline.h` – a 5-hour timeline of 100 ms slots for timecode measuring; `src/HistoryGraph.*` – the graph from it.
+  - `src/Scopes.*` – the traces of the goniometer and the vectorscope.
+- `src/Targets.h`, `src/SpecCheck.*` – the delivery specs and the check of a mix against them.
+- `src/Report.*`, `src/ReportPdf.*`, `src/PdfPage.*` – the loudness report as CSV and PDF.
+- `src/PluginProcessor.*`, `src/Params.h` – parameters (`s1` … `s24`; `s4`, the sidechain switch, is gone), state, audio
+  buses (stereo, 5.1 or 7.1).
 - `src/Layout.h` – which channel layouts are 5.1 or 7.1, and where each speaker sits in the host's channels.
-- `src/PluginEditor.*`, `src/Look.h` – the window: drawn with JUCE in units of a 680 × 520 layout, scaled to any size.
+- `src/PluginEditor.*`, `src/Editor*.cpp` – the window, one file per part (the list is in `PluginEditor.h`): drawn with JUCE
+  in units of a 680 × 520 layout, scaled to any size. `src/Look.*` – colors, fonts and drawing helpers.
 - `src/UpdateCheck.*` – the update note in the footer (GitHub releases, download and install).
 - `src/ErrorLog.*` – the error log: app errors, bugs (exceptions, readings that are not a number) and crashes (a
   session that did not end normally) in `Binocular-errors.log` (Mac: `~/Library/Application Support/dmajorsound/Binocular`,

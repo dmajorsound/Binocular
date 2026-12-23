@@ -38,8 +38,9 @@ static std::atomic<int> g_newer{0};         // the newer version as a number, 0:
 static std::mutex g_mu;
 static std::string g_url, g_asset;
 
-// download state (guarded by g_mu): 0 idle, 1 downloading, 2 there, 3 failed
-static int g_dl = 0, g_dlErr = 0;
+// download state (guarded by g_mu)
+static DownloadState g_dl = DownloadState::idle;
+static DownloadError g_dlErr = DownloadError::none;
 static double g_prog = 0;
 static std::string g_path, g_err, g_folder;
 static bool g_installAfter = false, g_installDone = false;
@@ -242,12 +243,12 @@ void setUpdateFolder(const std::string& folder, bool remember) {
 //  is never opened
 // ---------------------------------------------------------------------------------------------------------------------
 // the download failed: remember why, for the footer
-static void fail(int code, const std::string& why) {
+static void fail(DownloadError code, const std::string& why) {
     // into the error log as a small error (2026-12-14, PR 1): it shows in the footer anyway, but support needs the
     // reason when a user reports that updates never arrive
     logError(LogKind::error, "update", "the download of the new version failed: " + why);
     std::lock_guard<std::mutex> l(g_mu);
-    g_dl = 3;
+    g_dl = DownloadState::failed;
     g_dlErr = code;
     g_err = why;
 }
@@ -256,21 +257,20 @@ static void fail(int code, const std::string& why) {
 static void downloadNow(std::string url, std::string folder) {
     const juce::File dir(folder);
     if (!dir.isDirectory() && !dir.createDirectory())
-        return fail(5, "the folder " + folder + " cannot be written to");
+        return fail(DownloadError::cannotWrite, "the folder " + folder + " cannot be written to");
     const juce::String name = juce::URL::removeEscapeChars(juce::String(url).fromLastOccurrenceOf("/", false, false));
     if (name.isEmpty() || name.containsAnyOf("/\\:"))
-        return fail(2, "GitHub gave no file name");
+        return fail(DownloadError::serverError, "GitHub gave no file name");
     const juce::File target = dir.getChildFile(name), part = dir.getChildFile(name + ".part");
     part.deleteFile();
 
-    int status = 0;
     auto opts = juce::URL::DownloadTaskOptions()
                     .withExtraHeaders("User-Agent: Binocular/" JucePlugin_VersionString)
                     .withUsePost(false);
     // redirects are followed (GitHub hands the file over from objects.githubusercontent.com)
     std::unique_ptr<juce::URL::DownloadTask> task = juce::URL(juce::String(url)).downloadToFile(part, opts);
     if (task == nullptr)
-        return fail(1, "no connection to GitHub");
+        return fail(DownloadError::noConnection, "no connection to GitHub");
 
     juce::int64 last = -1;
     auto lastChange = std::chrono::steady_clock::now();
@@ -293,32 +293,32 @@ static void downloadNow(std::string url, std::string folder) {
         } else if (now - lastChange > std::chrono::seconds(30)) {  // nothing for 30 s: give up
             task.reset();
             part.deleteFile();
-            return fail(3, "nothing came for 30 seconds");
+            return fail(DownloadError::stalled, "nothing came for 30 seconds");
         }
     }
-    status = task->statusCode();
+    const int status = task->statusCode();
     const bool err = task->hadError();
     const juce::int64 total = task->getTotalLength(), got = task->getLengthDownloaded();
     task.reset();  // closes the file
     if (status != 0 && (status < 200 || status >= 300)) {
         part.deleteFile();
-        return fail(2, "GitHub answered with error " + std::to_string(status));
+        return fail(DownloadError::serverError, "GitHub answered with error " + std::to_string(status));
     }
     if (err || got <= 0) {
         part.deleteFile();
-        return fail(1, "the connection broke off");
+        return fail(DownloadError::noConnection, "the connection broke off");
     }
     if ((total > 0 && part.getSize() != total) || part.getSize() < 100000) {  // incomplete, or an error page
         part.deleteFile();
-        return fail(4, "it arrived incomplete");
+        return fail(DownloadError::incomplete, "it arrived incomplete");
     }
     target.deleteFile();
     if (!part.moveFileTo(target)) {
         part.deleteFile();
-        return fail(5, "the folder " + folder + " cannot be written to");
+        return fail(DownloadError::cannotWrite, "the folder " + folder + " cannot be written to");
     }
     std::lock_guard<std::mutex> l(g_mu);
-    g_dl = 2;
+    g_dl = DownloadState::done;
     g_prog = 1;
     g_path = target.getFullPathName().toStdString();
 }
@@ -330,12 +330,12 @@ void updateDownloadStart(bool installAfter) {
         return;
     {
         std::lock_guard<std::mutex> l(g_mu);
-        if (g_dl == 1)
+        if (g_dl == DownloadState::running)
             return;
-        g_dl = 1;
+        g_dl = DownloadState::running;
         g_prog = -1;
         g_err.clear();
-        g_dlErr = 0;
+        g_dlErr = DownloadError::none;
         g_installAfter = installAfter;
         g_installDone = false;
     }
@@ -345,7 +345,7 @@ void updateDownloadStart(bool installAfter) {
 }
 
 // the download's state for the footer (see UpdateCheck.h)
-int updateDownloadState(double* progress, std::string* path, std::string* err) {
+DownloadState updateDownloadState(double* progress, std::string* path, std::string* err) {
     std::lock_guard<std::mutex> l(g_mu);
     if (progress)
         *progress = g_prog;
@@ -356,9 +356,9 @@ int updateDownloadState(double* progress, std::string* path, std::string* err) {
     return g_dl;
 }
 
-int updateDownloadError() {
+DownloadError updateDownloadError() {
     std::lock_guard<std::mutex> l(g_mu);
-    return g_dl == 3 ? g_dlErr : 0;
+    return g_dl == DownloadState::failed ? g_dlErr : DownloadError::none;
 }
 
 // "Download and install": once the file is there, open it (on the message thread, never on the download thread)
@@ -366,7 +366,7 @@ void updatePoll() {
     std::string open;
     {
         std::lock_guard<std::mutex> l(g_mu);
-        if (g_dl == 2 && g_installAfter && !g_installDone) {
+        if (g_dl == DownloadState::done && g_installAfter && !g_installDone) {
             g_installDone = true;
             open = g_path;
         }

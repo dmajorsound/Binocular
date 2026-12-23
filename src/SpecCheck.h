@@ -50,6 +50,12 @@ struct SpecResult {
 // judged on the full mix. (2026-12-23: this limit stood in the window and in the spec check.)
 inline constexpr double kMinDialogShare = 0.1;
 
+// The widest loudness range (LU) that is still fine: beyond it, quiet parts may get lost. Advice, not a rule of a spec.
+// (2026-12-23: this limit, too, stood in the window and in the spec check.)
+inline double widestRange(const Target& tg) {
+    return tg.film ? 20 : 15;
+}
+
 SpecResult checkSpec(const Analyzer& an, const Target& tg);
 
 // ---- outliers of the whole mix

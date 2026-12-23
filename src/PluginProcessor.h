@@ -73,6 +73,8 @@ public:
 
     void toggle(int number) { set(number, isOn(number) ? 0 : 1); }
 
+    void setToDefault(int number);
+
     juce::AudioParameterFloat* param(int number) const { return params[number]; }
 
     // The DAW track's name, for the loudness report ("per mix" = per track). 2026-12-16, Bernd's wish for a report:
