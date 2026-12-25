@@ -2,14 +2,14 @@
 [Setup]
 AppId=Binocular_Uninstaller
 AppName=Binocular Uninstaller
-AppVersion=1.6.0
+AppVersion=1.6.1
 AppPublisher=dmajorsound
 AppPublisherURL=https://dmajorsound.com
 CreateAppDir=no
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 PrivilegesRequired=admin
-OutputBaseFilename=Binocular-1.6.0-win64-uninstall
+OutputBaseFilename=Binocular-1.6.1-win64-uninstall
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Uninstallable=no
