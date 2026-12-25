@@ -8,6 +8,7 @@
 #include "Verdict.h"
 
 #include "EditorText.h"
+#include "ShownLoudness.h"
 #include "SpecCheck.h"
 
 using juce::String;
@@ -58,6 +59,17 @@ Wording judgeFullMixSpec(double dev, const Target& tg, const Theme& th) {
                 : Wording{"Too quiet", lu + " LU under " + target + ", turn up " + lu + " dB", th.red};
 }
 
+// Cinema: an upper limit, so everything up to it is fine, also far below (2026-12-25, Bernd's wish for Leq(m)
+// throughout). Before, the strip said "Not judged" next to a judgement in the spec check. "Too quiet" was rejected: the
+// limits of TASA and SAWA name no lowest level.
+Wording judgeCinema(double leqm, double dev, const Target& tg, const Theme& th) {
+    const String db = oneDecimal(std::fabs(dev)) + " dB", limit = "the limit of " + whole(tg.leqMax) + " dB";
+    const String reads = "Leq(m) " + oneDecimal(leqm) + " dB, " + db;
+    if (dev > 0)
+        return {"Too loud", reads + " over " + limit + ", turn down " + db, th.red};
+    return {"Under limit", reads + " under " + limit, th.mint};
+}
+
 Verdict::Line judgeTruePeak(const Analyzer& an, const Target& tg, const Theme& th) {
     const double tp = peakToDb(an.truePeakMax);
     const String limit(tg.peak);
@@ -89,11 +101,12 @@ Verdict judge(const Analyzer& an, const Target& tg, const Theme& th, bool live, 
     Verdict v;
     // dialog-gated targets (Netflix, Prime Video, ATSC long-form) judge the dialog once enough of it is found
     v.onDialog = tg.dialog && an.dialog > kAbsoluteGate && an.dialogShare >= kMinDialogShare;
-    const double judged = v.onDialog ? an.dialog : an.integrated;
-    const double dev = judged - tg.lufs;
+    const ShownLoudness shown = shownLoudness(an, tg);
+    const double judged = v.onDialog ? shown.dialog : shown.whole;
+    const double dev = judged - shown.target;
 
     Wording w;
-    if (judged <= kAbsoluteGate) {
+    if (!shown.has(judged)) {
         w = {"Waiting for audio",
              live           ? "measuring ..."
              : waitsForPlay ? "starts when the DAW plays"
@@ -101,18 +114,10 @@ Verdict judge(const Analyzer& an, const Target& tg, const Theme& th, bool live, 
              th.dim};
         v.distance = w.detail;
     } else {
-        if (tg.leqMax != 0) {
-            // cinema (2026-12-18): judged on Leq(m) in the spec check, so the LUFS value is only shown. The strip shows
-            // the Leq(m) here (2026-12-23, a bug of 1.6.0: it showed the distance to -23 LUFS, a target that cinema
-            // does not have). Rejected: "Leq(m) 82.9 dB", which pushes the spec light into the integrated value; the
-            // name is in the spec check and in the sentence on hover.
-            const String leq = an.leqm > -100 ? oneDecimal(an.leqm) + " dB" : String("--");
-            w = {"Not judged", "cinema is judged in Leq(m) (" + leq + "), see the spec check", th.dim};
-            v.distance = leq;
-        } else {
-            w = tg.dialog ? judgeDialogSpec(dev, v.onDialog, tg, th) : judgeFullMixSpec(dev, tg, th);
-            v.distance = (v.onDialog ? "dialog " : "") + signedDecimal(dev) + " LU";
-        }
+        w = tg.cinema() ? judgeCinema(judged, dev, tg, th)
+            : tg.dialog ? judgeDialogSpec(dev, v.onDialog, tg, th)
+                        : judgeFullMixSpec(dev, tg, th);
+        v.distance = (v.onDialog ? "dialog " : "") + signedDecimal(dev) + (tg.cinema() ? " dB" : " LU");
     }
 
     v.head = w.head;

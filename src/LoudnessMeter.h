@@ -64,8 +64,11 @@ private:
     void configure(const Settings& s);  // channels, way of measuring and Leq(m) as set
     void reset();                       // a new, empty measurement
     long long slotOfThisSample() const;
-    void finishSlot();                   // the running slot is over: into the readings and the timeline
-    double meanOfLast(int slots) const;  // mean energy of the last slots
+    void finishSlot();  // the running slot is over: into the readings and the timeline
+
+    // the last 3 s of one weighting, slot by slot
+    using Last30 = std::array<double, 30>;
+    double meanOfLast(const Last30& values, int slots) const;
     void store(long long slot, const SlotReading& reading);
     void updateValues();  // integrated, dialog, range, Leq(m)
 
@@ -89,7 +92,7 @@ private:
     int blockSample = 0;       // samples of this block so far
 
     // ---- the last 3 s, slot by slot
-    std::array<double, 30> last30{};
+    Last30 lastPower{}, lastLeq{};  // K-weighted (LUFS), M-weighted (Leq(m))
     int last30Pos = 0;
     int contiguous = 0;  // slots in a row without a jump
 
@@ -98,7 +101,7 @@ private:
     GatingHistogram momentaryBlocks, shortTermBlocks, dialogBlocks;
     HistoryGraph history;
     int dialogSlots = 0;
-    double leqTotal = 0;  // the sum of the slots' M-weighted powers
+    double leqTotal = 0, dialogLeqTotal = 0;  // the sum of the slots' M-weighted powers: all, and those with dialog
     bool valuesDue = false;
 };
 

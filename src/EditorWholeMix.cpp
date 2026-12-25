@@ -26,12 +26,12 @@ void BinocularEditor::drawWholeMix(Canvas& c, const LoudnessScale& s, float x, f
     const int columns = juce::jlimit(16, 720, (int)(w / (1.5f * usc)));
     wholeMix.refresh(an, target(), columns, juce::Time::getMillisecondCounterHiRes());
     addHit(hHistory, x, s.top, w, s.height());
-    if (wholeMix.lufs.empty()) {
+    if (wholeMix.levels.empty()) {
         c.colour(th.dim);
         c.textC(fonts.note, "The whole mix shows here once Binocular measures.", x + w / 2, s.top + s.height() / 2);
         return;
     }
-    drawLoudnessCurve(c, s, x, w, wholeMix.lufs);
+    drawLoudnessCurve(c, s, x, w, wholeMix.levels);
 
     // the time axis: the first and the last measured moment
     c.colour(th.dim);
@@ -42,12 +42,12 @@ void BinocularEditor::drawWholeMix(Canvas& c, const LoudnessScale& s, float x, f
 
     // the mouse over the graph shows the time and the loudness of that column
     if (hover == hHistory && listOpen == List::none) {
-        const int n = (int)wholeMix.lufs.size();
+        const int n = (int)wholeMix.levels.size();
         const int k = juce::jlimit(0, n - 1, (int)std::floor((mousePos.x - x) / (w / n)));
         const double slots = (double)(wholeMix.lastSlot - wholeMix.firstSlot + 1);
         const long long slot = wholeMix.firstSlot + (long long)std::floor((k + 0.5) * slots / n);
         // (the box sits lower than in the span view: the markers are above it)
-        drawCrosshair(c, s, x, w, (k + 0.5f) * (w / n), 20, slotText(slot), wholeMix.lufs[(size_t)k]);
+        drawCrosshair(c, s, x, w, (k + 0.5f) * (w / n), 20, slotText(slot), wholeMix.levels[(size_t)k]);
     }
 }
 
@@ -86,8 +86,9 @@ String BinocularEditor::outlierText(const bn::Outlier& o) const {
     const long long end = o.lastSlot + 1;
     return kind + ": " + slotText(o.firstSlot) + " " + bn::enDash() + " " + slotText(end) + " (" +
            bn::oneDecimal((end - o.firstSlot) / 10.0) + " s), up to " + bn::fixed1(o.worst) +
-           (peak ? " dBTP." : " LUFS.") +
+           (peak ? String(" dBTP.") : String(" ") + shown.unit + ".") +
            (o.kind == OutlierKind::loud
-                ? " More than " + String((int)bn::kLoudOutlierLu) + " LU above the integrated loudness."
+                ? " More than " + String((int)bn::kLoudOutlierLu) +
+                      (shown.cinema ? " dB above the overall Leq(m)." : " LU above the integrated loudness.")
                 : String());
 }

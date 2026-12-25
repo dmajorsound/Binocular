@@ -79,8 +79,9 @@ struct LoudnessReadings {
     int measuredSlots = 0;                           // 100 ms slots in the measurement
     std::array<std::atomic<float>, kMaxCh> peaks{};  // true peak per channel since the editor last took it
 
-    // history graph: 360 steps of momentary energy (sum and count), the newest step
-    std::array<double, kSteps> stepEnergy{}, stepCount{};
+    // history graph: 360 steps of momentary energy and of momentary M-weighted power (sums and their count), the
+    // newest step
+    std::array<double, kSteps> stepEnergy{}, stepLeqm{}, stepCount{};
     int newestStep = -1;
     long long historyCount = 0;  // measured slots so far
 
@@ -91,6 +92,14 @@ struct LoudnessReadings {
     // gate. Measured on the same 100 ms slots as the loudness, so in Timecode mode a part played again replaces its
     // old values here too. See LeqM.h.
     double leqm = kNoReading;
+
+    // The same M-weighted level over the windows of momentary (400 ms) and short-term (3 s), the highest of both, and
+    // over the parts found to be dialog.
+    // 2026-12-25 (Bernd: "with the trailer target Binocular shows LUFS instead of Leq(m) values"): until then only the
+    // value of the whole measurement existed, so every live number of a cinema target was still LUFS. ISO 21727 knows
+    // no such windows; they are those of BS.1770, so the meters move the way one knows them.
+    double momentaryLeqm = kNoReading, shortTermLeqm = kNoReading, dialogLeqm = kNoReading;
+    double momentaryLeqmMax = kNoReading, shortTermLeqmMax = kNoReading;
 };
 
 }  // namespace bn

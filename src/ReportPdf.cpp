@@ -19,6 +19,7 @@
 #include <vector>
 #include "PdfPage.h"
 #include "Report.h"
+#include "ShownLoudness.h"
 #include "SpecCheck.h"
 
 namespace bn {
@@ -70,7 +71,7 @@ class PdfReport {
 public:
     PdfReport(const Analyzer& analyzer, const Target& target, const ReportInfo& reportInfo)
         : an(analyzer), tg(target), info(reportInfo), col(reportInfo.colorblind), spec(checkSpec(analyzer, target)),
-          outliers(findOutliers(analyzer, target, &outlierTotal)) {}
+          outliers(findOutliers(analyzer, target, &outlierTotal)), shown(shownLoudness(analyzer, target)) {}
 
     std::string write() {
         title();
@@ -95,7 +96,7 @@ private:
 
         double height() const { return y1 - y0; }
 
-        double y(double lufs) const { return y1 - height() * std::clamp((lufs - low) / (high - low), 0.0, 1.0); }
+        double y(double level) const { return y1 - height() * std::clamp((level - low) / (high - low), 0.0, 1.0); }
     };
 
     PdfPage& page() { return pages.back(); }
@@ -123,8 +124,8 @@ private:
     int outlierTotal = 0;  // before the list was cut to kMaxOutliers (declared before the list: it is filled with it)
     const std::vector<Outlier> outliers;
 
-    // cinema (2026-12-18): Leq(m) decides, so no LUFS target band or line and every moment in green, as in the window
-    const bool cinema = tg.leqMax != 0;
+    // the readings in the measure of the target: LUFS, for cinema dB Leq(m) (2026-12-25), as in the window
+    const ShownLoudness shown;
 
     std::vector<PdfPage> pages{1};
     double y = 0;  // how far down the page is written
@@ -183,20 +184,24 @@ void PdfReport::specCheck() {
 
 void PdfReport::allValues() {
     const std::string none = "--";
-    const auto lufs = [&](double v) {
-        return v > kAbsoluteGate ? fixed1(v) + " LUFS" : none;
+    const auto loudness = [&](double v) {
+        return shown.has(v) ? fixed1(v) + " " + shown.unit : none;
     };
+    // The other measure, last: a cinema delivery may ask for Leq(m) next to LUFS (2026-12-18), and a trailer also goes
+    // online, where its LUFS value counts (2026-12-25).
+    const std::pair<std::string, std::string> other =
+        shown.cinema ? std::pair{"Integrated", an.integrated > kAbsoluteGate ? fixed1(an.integrated) + " LUFS" : none}
+                     : std::pair{"Leq(m)", an.leqm > kQuietestLeqm ? fixed1(an.leqm) + " dB" : none};
     const std::vector<std::pair<std::string, std::string>> values = {
-        {"Integrated", lufs(an.integrated)},
-        {"Dialog-gated", lufs(an.dialog)},
+        {shown.wholeName, loudness(shown.whole)},
+        {shown.cinema ? "Dialog" : "Dialog-gated", loudness(shown.dialog)},
         {"Dialog found", an.measuredSlots > 0 ? std::to_string(dialogPercent(an)) + " % of the time" : none},
         {"Loudness range", an.range >= 0 ? fixed1(an.range) + " LU" : none},
         {"True peak max", an.truePeakMax > 0 ? fixed1(peakToDb(an.truePeakMax)) + " dBTP" : none},
-        {"Max momentary", lufs(an.momentaryMax)},
-        {"Max short-term", lufs(an.shortTermMax)},
+        {"Max momentary", loudness(shown.momentaryMax)},
+        {"Max short-term", loudness(shown.shortTermMax)},
         {"Measured", clockTime(an.measuredSlots / 10) + " (" + measureName(info.measureMode) + ")"},
-        // Leq(m) after ISO 21727 (2026-12-18), on every report: a cinema delivery may ask for it next to LUFS
-        {"Leq(m)", an.leqm > -100 ? fixed1(an.leqm) + " dB" : none},
+        other,
     };
 
     y += 22;
@@ -235,30 +240,31 @@ void PdfReport::legend() {
     if (tg.maxShort != 0)
         entry(col.orange, "Short-term over max", true);
     entry(col.red, "True peak over", true);
-    entry(col.text, "Integrated", false);
-    if (!cinema)  // cinema has no LUFS target line (2026-12-18)
-        entry(col.green, "Target", false);
+    entry(col.text, shown.wholeName, false);
+    entry(col.green, shown.cinema ? "Limit" : "Target", false);
 }
 
 // the whole mix: loudness over time, the target band, the integrated line, the outlier markers
 void PdfReport::wholeMix() {
     y += 14;
-    heading(L, "LOUDNESS OVER THE WHOLE MIX");
+    heading(L, shown.cinema ? "Leq(m) OVER THE WHOLE MIX" : "LOUDNESS OVER THE WHOLE MIX");
     legend();
 
     long long first = 0, last = -1;
-    const std::vector<MixColumn> cols = mixColumns(an, 480, first, last);
+    const std::vector<MixColumn> cols = mixColumns(an, tg, 480, first, last);
 
     // the scale: as the window at 32 LU (the target at 80 % of the height), raised in steps of 5 LU when the mix gets
-    // louder than its top, so a loud passage is never cut off in the report
-    double high = tg.lufs + 6;
+    // louder than its top, so a loud passage is never cut off in the report. Cinema (2026-12-25): the limit at two
+    // thirds, as in the window.
+    double high = shown.target + (shown.cinema ? 11 : 6);
+    const double highest = shown.cinema ? 120 : 10;
     for (const auto& c : cols)
-        while (c.lufs > high - 1 && high < 10)
+        while (c.level > high - 1 && high < highest)
             high += 5;
     const Graph g{L + 28, R, y + 18, y + 188, high - 32, high};
 
-    const double bandTop = g.y(tg.lufs + tg.tol), bandBottom = g.y(tg.lufs - tg.tol);
-    if (!cinema)
+    const double bandTop = g.y(shown.target + tg.tol), bandBottom = g.y(shown.target - tg.tol);
+    if (!shown.cinema)  // a limit has no tolerance around it
         page().rect(g.x0, bandTop, g.width(), std::max(0.6, bandBottom - bandTop),
                     mixColour(0xFFFFFF, col.green, 0.14));
     for (double v = std::ceil(g.low / 5) * 5; v <= g.high; v += 5) {
@@ -267,14 +273,13 @@ void PdfReport::wholeMix() {
     }
     if (!cols.empty())
         curve(g, cols);
-    if (!cinema)
-        page().line(g.x0, g.y(tg.lufs), g.x1, g.y(tg.lufs), 1, col.green);  // the target over the fill
+    page().line(g.x0, g.y(shown.target), g.x1, g.y(shown.target), 1, col.green);  // the target over the fill
 
     if (cols.empty()) {
         page().text(g.x0 + 10, g.y0 + g.height() / 2, 9, false, col.dim, "Nothing measured yet.");
     } else {
-        if (an.integrated > g.low && an.integrated < g.high)
-            page().line(g.x0, g.y(an.integrated), g.x1, g.y(an.integrated), 0.6, col.text);
+        if (shown.whole > g.low && shown.whole < g.high)
+            page().line(g.x0, g.y(shown.whole), g.x1, g.y(shown.whole), 0.6, col.text);
 
         // the markers above the graph, at the start of each outlier
         const double slots = (double)(last - first + 1);
@@ -296,20 +301,25 @@ void PdfReport::wholeMix() {
 
 // the loudness: filled softly, the line on top in the color of each moment, as in the window
 void PdfReport::curve(const Graph& g, const std::vector<MixColumn>& cols) {
-    const double tol = cinema ? 99.0 : tg.tol;
+    // as BinocularEditor::loudnessColour in the window
+    const auto colour = [&](double level) {
+        const double d = level - shown.target;
+        if (shown.cinema)
+            return d > 0 ? col.amber : col.green;
+        return d > tg.tol + 2 ? col.red : d > tg.tol ? col.amber : d < -(tg.tol + 6) ? col.blue : col.green;
+    };
     const double w = g.width() / cols.size();
     for (size_t k = 0; k < cols.size(); k++) {
-        const double v = cols[k].lufs;
-        if (v <= kAbsoluteGate)
+        const double v = cols[k].level;
+        if (v <= kNoReading)
             continue;
-        const double d = v - tg.lufs;
-        const Rgb c = d > tol + 2 ? col.red : d > tol ? col.amber : d < -(tol + 6) ? col.blue : col.green;
+        const Rgb c = colour(v);
         const double x = g.x0 + k * w, top = g.y(v);
         page().rect(x, top, w + 0.3, g.y1 - top, mixColour(0xFFFFFF, c, 0.22));
 
         // the line from the middle of the column before (a gap starts a new line)
-        const bool joined = k > 0 && cols[k - 1].lufs > kAbsoluteGate;
-        page().line(joined ? x - w / 2 : x, joined ? g.y(cols[k - 1].lufs) : top, x + w / 2, top, 1.0, c);
+        const bool joined = k > 0 && cols[k - 1].level > kNoReading;
+        page().line(joined ? x - w / 2 : x, joined ? g.y(cols[k - 1].level) : top, x + w / 2, top, 1.0, c);
     }
 }
 
@@ -325,7 +335,8 @@ void PdfReport::outlierList() {
         tg.maxShort != 0 ? ", short-term over " + fixed1(tg.maxShort) + " LUFS" : std::string();
     const std::string rule = "True peak over " + std::to_string(tg.peak) + " dBTP" + shortTermRule +
                              "; loud moment: short-term more than " + std::to_string((int)kLoudOutlierLu) +
-                             " LU above the integrated loudness (Binocular's own rule). Gaps up to 1 s are bridged.";
+                             (shown.cinema ? " dB above the overall Leq(m)" : " LU above the integrated loudness") +
+                             " (Binocular's own rule). Gaps up to 1 s are bridged.";
     y = page().wrapped(L, y + 16, W, 8, col.muted, rule, 10.5);
     if (outliers.empty())
         page().text(L, y + 8, 9.5, false, col.dim, an.hasSlots() ? "None." : "Nothing measured yet.");
@@ -345,15 +356,18 @@ void PdfReport::outlierList() {
         page().text(L + 190, y, 9, false, col.muted, fixed1((o.lastSlot + 1 - o.firstSlot) / 10.0) + " s");
         page().text(L + 240, y, 9, false, col.muted, kindName(o.kind));
         page().text(L + 390, y, 9, true, col.text,
-                    fixed1(o.worst) + (o.kind == OutlierKind::truePeak ? " dBTP" : " LUFS") + " max");
+                    fixed1(o.worst) + " " + (o.kind == OutlierKind::truePeak ? "dBTP" : shown.unit) + " max");
     }
 }
 
 // the honest note on the dialog detector (page 1), and on every page the footer of all dmajorsound tools
 void PdfReport::footers() {
     pages[0].wrapped(L, 784, W, 7.5, col.dim,
-                     "Dialog detection is Binocular's own, not Dolby Dialogue Intelligence. Loudness after ITU-R "
-                     "BS.1770 / EBU R 128. For a delivery, confirm the values with the meter the distributor asks for.",
+                     std::string("Dialog detection is Binocular's own, not Dolby Dialogue Intelligence. ") +
+                         (shown.cinema ? "Leq(m) after ISO 21727; momentary (400 ms) and short-term (3 s) are the same "
+                                         "level over the windows of ITU-R BS.1770."
+                                       : "Loudness after ITU-R BS.1770 / EBU R 128.") +
+                         " For a delivery, confirm the values with the meter the distributor asks for.",
                      9.5);
     for (size_t k = 0; k < pages.size(); k++) {
         PdfPage& p = pages[k];

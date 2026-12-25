@@ -25,17 +25,23 @@ int HistoryGraph::stepOf(long long slot) const {
     return (int)((slot % slotsShown) * LoudnessReadings::kSteps / slotsShown);
 }
 
-void HistoryGraph::addToStep(long long slot, double energy) {
+void HistoryGraph::clearSteps() {
+    out.stepEnergy.fill(0);
+    out.stepLeqm.fill(0);
+    out.stepCount.fill(0);
+    out.newestStep = -1;
+}
+
+void HistoryGraph::addToStep(long long slot, const Momentary& m) {
     const int step = stepOf(slot);
-    out.stepEnergy[(size_t)step] += energy;
+    out.stepEnergy[(size_t)step] += m.energy;
+    out.stepLeqm[(size_t)step] += m.leqm;
     out.stepCount[(size_t)step] += 1;
     out.newestStep = step;
 }
 
 void HistoryGraph::clear() {
-    out.stepEnergy.fill(0);
-    out.stepCount.fill(0);
-    out.newestStep = -1;
+    clearSteps();
     out.historyCount = 0;
 }
 
@@ -44,21 +50,19 @@ void HistoryGraph::setSpan(int newSpan) {
         return;
     span = newSpan;
     slotsShown = spanSlots(span);
-    out.stepEnergy.fill(0);
-    out.stepCount.fill(0);
-    out.newestStep = -1;
+    clearSteps();
     for (long long slot = std::max(0LL, out.historyCount - slotsShown); slot < out.historyCount; slot++)
         addToStep(slot, ring[(size_t)(slot % (long long)ring.size())]);
 }
 
 // The graph runs in a circle: at a new step, what the last round left there goes first.
-void HistoryGraph::add(double energy) {
+void HistoryGraph::add(const Momentary& m) {
     const long long slot = out.historyCount;
-    ring[(size_t)(slot % (long long)ring.size())] = energy;
+    ring[(size_t)(slot % (long long)ring.size())] = m;
     const int step = stepOf(slot);
     if (step != out.newestStep)
-        out.stepEnergy[(size_t)step] = out.stepCount[(size_t)step] = 0;
-    addToStep(slot, energy);
+        out.stepEnergy[(size_t)step] = out.stepLeqm[(size_t)step] = out.stepCount[(size_t)step] = 0;
+    addToStep(slot, m);
     out.historyCount++;
 }
 

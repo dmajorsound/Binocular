@@ -157,15 +157,16 @@ void BinocularEditor::drawHeaderButtons(Canvas& c) {
 // three numbers stay easy to read at a glance).
 void BinocularEditor::drawStrip(Canvas& c) {
     c.card(ux(16), uy(52), fullWidth(), 44 * usc, 10 * usc, th.panel, th.line);
-    drawStripNumbers(c);
+    float taken = drawStripNumbers(c);  // how far the left part reaches
     if (paused())
-        drawPausedTag(c);
-    drawSpecLight(c, drawVerdict(c));
+        taken = drawPausedTag(c);
+    drawSpecLight(c, drawVerdict(c, taken));
 }
 
-// the three numbers, each with a dot in its color against the target
-void BinocularEditor::drawStripNumbers(Canvas& c) {
-    const bn::Target& tg = target();
+// The three numbers, each with a dot in its color against the target; with a cinema target in dB Leq(m) (2026-12-25).
+// There the third is called "overall", because "integrated" is the word of BS.1770 for its gated value.
+// Returns where the last number ends.
+float BinocularEditor::drawStripNumbers(Canvas& c) {
     const float y = uy(52), h = 44 * usc, labelY = y + 11 * usc, valueY = y + 29 * usc;
 
     const struct {
@@ -175,15 +176,16 @@ void BinocularEditor::drawStripNumbers(Canvas& c) {
         juce::uint32 dot;
         bool live;  // momentary and short-term follow the audio: while nothing is measured they step back (muted)
     } readings[3] = {
-        {"MOMENTARY", 32, an.momentary, th.loudness(an.momentary, tg.lufs, tg.tol), measuringNow()},
-        {"SHORT-TERM", 158, an.shortTerm, th.loudness(an.shortTerm, tg.lufs, tg.tol), measuringNow()},
-        {"INTEGRATED", 284, an.integrated,
-         an.integrated <= bn::kAbsoluteGate || verdict.onDialog ? th.dim : verdict.loudness.colour, true},
+        {"MOMENTARY", 32, shown.momentary, loudnessColour(shown.momentary), measuringNow()},
+        {"SHORT-TERM", 158, shown.shortTerm, loudnessColour(shown.shortTerm), measuringNow()},
+        {shown.cinema ? "OVERALL" : "INTEGRATED", 284, shown.whole, verdict.onDialog ? th.dim : verdict.loudness.colour,
+         true},
     };
 
     int id = hStrip0;
+    float end = 0;
     for (const auto& r : readings) {
-        const bool has = r.value > bn::kAbsoluteGate;
+        const bool has = shown.has(r.value);
         const float x = ux(r.x);
         addHit(id, x - 8 * usc, y, 120 * usc, h);
         c.colour(has ? r.dot : th.dim, r.live ? 1.0f : 0.5f);
@@ -191,21 +193,28 @@ void BinocularEditor::drawStripNumbers(Canvas& c) {
         c.colour(hover == id ? th.text : th.dim);
         c.textL(fonts.caps, r.label, x + 9 * usc, labelY);
         c.colour(!has ? th.dim : r.live ? th.text : th.muted);
-        largeReading(c, x, valueY, has ? bn::oneDecimal(r.value) : String("--"), "LUFS");
+        // three digits, or a narrow window: "dB" alone, so the unit does not run into the next number (2026-12-25)
+        const String value = has ? bn::oneDecimal(r.value) : String("--");
+        const bool fits = c.width(fonts.valueHuge, value) + c.width(fonts.tiny, shown.unit) < 112 * usc;
+        end = largeReading(c, x, valueY, value, shown.cinema && !fits ? "dB" : shown.unit);
         id++;
     }
+    return end;
 }
 
-// a large number with its unit behind it (the strip, the loudness page), in the current color; the unit stays faint
-void BinocularEditor::largeReading(Canvas& c, float x, float cy, const String& value, const char* unit) {
+// a large number with its unit behind it (the strip, the loudness page), in the current color; the unit stays faint.
+// Returns where the unit ends.
+float BinocularEditor::largeReading(Canvas& c, float x, float cy, const String& value, const char* unit) {
     c.textL(fonts.valueHuge, value, x - 1 * usc, cy);
     c.colour(th.dim);
-    c.textL(fonts.tiny, unit, x + c.width(fonts.valueHuge, value) + 4 * usc, cy + 5 * usc);
+    const float unitX = x + c.width(fonts.valueHuge, value) + 4 * usc;
+    c.textL(fonts.tiny, unit, unitX, cy + 5 * usc);
+    return unitX + c.width(fonts.tiny, unit);
 }
 
 // Switched off, or held by the transport: a tag, always in this place (2026-12-16; before, it moved from page to page
 // over the display).
-void BinocularEditor::drawPausedTag(Canvas& c) {
+float BinocularEditor::drawPausedTag(Canvas& c) {
     const String text = proc.isOn(bn::pFreeze) ? "Paused" : "Held";  // not switched off: the DAW transport holds it
     const float x = ux(410), y = uy(52) + (44 - 18) / 2.0f * usc, w = c.width(fonts.tabOn, text) + 20 * usc;
     addHit(hPausedTag, x, y, w, 18 * usc);
@@ -213,11 +222,12 @@ void BinocularEditor::drawPausedTag(Canvas& c) {
     c.box(x, y, w, 18 * usc, 9 * usc);
     c.colour(th.accentText);
     c.textC(fonts.tabOn, text, x + w / 2, y + 9 * usc);
+    return x + w;
 }
 
 // The verdict, right-aligned: the target's name, a dot, the words and the distance to the target. Returns where the
-// target's name begins, so the spec light can sit left of it.
-float BinocularEditor::drawVerdict(Canvas& c) {
+// target's name begins, so the spec light can sit left of it. taken: how far the left part of the strip reaches.
+float BinocularEditor::drawVerdict(Canvas& c, float taken) {
     const float y = uy(52), h = 44 * usc, headY = y + 11 * usc + 1 * usc, distanceY = y + 29 * usc + 1 * usc;
     const float right = ux(650) + wx * usc;
     const float w = juce::jmax(c.width(fonts.tabOn, verdict.head), c.width(fonts.valueSmall, verdict.distance));
@@ -233,6 +243,11 @@ float BinocularEditor::drawVerdict(Canvas& c) {
 
     const String name = target().name;
     const float nameRight = right - w - 18 * usc;
+    // No room for the name and the spec light (its lamps and "SPEC" take 90 units): the light matters more. Found
+    // 2026-12-25 with the long cinema names: the light lay under the "Paused" tag, and on the numbers in a narrow
+    // window.
+    if (nameRight - c.width(fonts.tiny, name) - 90 * usc < taken)
+        return nameRight;
     c.colour(th.dim);
     c.textR(fonts.tiny, name, nameRight, headY);
     return nameRight - c.width(fonts.tiny, name);

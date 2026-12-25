@@ -73,6 +73,9 @@ void BinocularEditor::checkReadings() {
         {"momentary loudness", an.momentary},
         {"short-term loudness", an.shortTerm},
         {"integrated loudness", an.integrated},
+        {"momentary Leq(m)", an.momentaryLeqm},
+        {"short-term Leq(m)", an.shortTermLeqm},
+        {"Leq(m)", an.leqm},
         {"loudness range", an.range},
         {"true peak", an.truePeakMax},
         {"correlation", an.total},
@@ -123,6 +126,7 @@ void BinocularEditor::paintFrame(juce::Graphics& g) {
     findHover();
     if (!listFits(listOpen))
         listOpen = List::none;
+    shown = bn::shownLoudness(an, target());
     verdict = bn::judge(an, target(), th, measuringNow(), proc.isOn(bn::pMeasure));
     spec = bn::checkSpec(an, target());
 

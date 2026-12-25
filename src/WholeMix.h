@@ -13,7 +13,7 @@
 namespace bn {
 
 struct WholeMix {
-    std::vector<double> lufs;  // one value per column; kNoReading: nothing to show there
+    std::vector<double> levels;  // the loudness per column (MixColumn::level)
     std::vector<Outlier> outliers;
     long long firstSlot = 0, lastSlot = -1;  // what the columns cover
 
@@ -21,9 +21,9 @@ struct WholeMix {
     void refresh(const Analyzer& an, const Target& target, int columns, double nowMs) {
         if (nowMs - workedOut <= 250 && &target == workedOutFor && columns == columnsWanted)
             return;
-        lufs.clear();
-        for (const MixColumn& column : mixColumns(an, columns, firstSlot, lastSlot))
-            lufs.push_back(column.lufs > kAbsoluteGate ? column.lufs : kNoReading);
+        levels.clear();
+        for (const MixColumn& column : mixColumns(an, target, columns, firstSlot, lastSlot))
+            levels.push_back(column.level);
         outliers = findOutliers(an, target);
         workedOut = nowMs;
         workedOutFor = &target;

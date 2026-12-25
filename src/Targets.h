@@ -25,6 +25,10 @@ struct Target {
     double maxShort;   // the highest short-term loudness allowed (LUFS); 0: the spec sets none
     bool shortForm;    // short-form (ads, promos, trailers): the loudness range does not apply
     double leqMax;     // cinema: the highest Leq(m) allowed (dB, ISO 21727); 0: not a cinema spec, judged in LUFS
+
+    // cinema (2026-12-25): one question for "is it measured in Leq(m)", asked in many places
+    bool cinema() const { return leqMax != 0; }
+
     const char* note;  // the values in one line, for the status line ("\xc2\xb1" is "±", "\xc2\xb7" is "·")
 };
 
@@ -43,8 +47,9 @@ inline constexpr int kNumTargets = 13;
 //   - Cinema trailer (TASA): at most 85 dB Leq(m), the limit of the Trailer Audio Standards Association
 //   - Cinema ad (SAWA): at most 82 dB Leq(m), as two practice sources give it (DCP-Maker, Knut Erik Evensen); the
 //     text of ISO 21727 itself states no limit for ads, so the status line says "SAWA practice"
-// Their LUFS value (-23) only places the graph's scale; nothing is judged on it. The true peak "limit" of 0 dBTP is
-// not a cinema rule either: TASA sets none, so it only marks peaks over full scale (inter-sample clipping).
+// They have no LUFS target (0 in the table). Before 2026-12-25 a -23 stood there to place the graph's scale; since then
+// the whole loudness page works in Leq(m) for them (ShownLoudness.h). The true peak "limit" of 0 dBTP is not a cinema
+// rule either: TASA sets none, so it only marks peaks over full scale (inter-sample clipping).
 // clang-format off
 inline constexpr Target kTargets[kNumTargets] = {
     { "EBU R128",           -23, 0.5, -1, false, false, false, 0, false, 0, "-23 LUFS \xc2\xb1" "0.5 LU  \xc2\xb7  true peak -1 dBTP" },
@@ -58,8 +63,8 @@ inline constexpr Target kTargets[kNumTargets] = {
     { "ARIB TR-B32",        -24, 1,   -1, false, false, false, 0, false, 0, "Japan: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -1 dBTP" },
     { "OP-59",              -24, 1,   -2, false, false, false, 0, false, 0, "Australia: -24 LKFS \xc2\xb1" "1 LU  \xc2\xb7  true peak -2 dBTP" },
     { "EBU R128 s1 (ads)",  -23, 0.2, -1, false, false, false, -18, true, 0, "Short-form: -23 LUFS \xc2\xb1" "0.2 LU  \xc2\xb7  short-term max -18 LUFS  \xc2\xb7  true peak -1 dBTP" },
-    { "Cinema trailer (TASA)", -23, 0, 0, false, false, true, 0, true, 85, "Trailers: at most 85 dB Leq(m) (TASA, ISO 21727 M-weighting)" },
-    { "Cinema ad (SAWA)",   -23, 0, 0, false, false, true, 0, true, 82, "Cinema ads: at most 82 dB Leq(m) (SAWA practice, ISO 21727 M-weighting)" },
+    { "Cinema trailer (TASA)", 0, 0, 0, false, false, true, 0, true, 85, "Trailers: at most 85 dB Leq(m) (TASA, ISO 21727 M-weighting)" },
+    { "Cinema ad (SAWA)",   0, 0, 0, false, false, true, 0, true, 82, "Cinema ads: at most 82 dB Leq(m) (SAWA practice, ISO 21727 M-weighting)" },
 };
 
 // the order in the Target list: broadcast (with the short-form spec right after R128), film, series and cinema, music

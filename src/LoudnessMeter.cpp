@@ -44,7 +44,8 @@ void LoudnessMeter::reset() {
     running = {};
     currentSlot = previousSlot = kNoSlot;
     measuredSamples = 0;
-    last30.fill(0);
+    lastPower.fill(0);
+    lastLeq.fill(0);
     last30Pos = contiguous = 0;
 
     timeline.clear(out.firstSlot, out.lastSlot);
@@ -53,14 +54,15 @@ void LoudnessMeter::reset() {
     dialogBlocks.clear();
     history.clear();
     dialogSlots = 0;
-    leqTotal = 0;
+    leqTotal = dialogLeqTotal = 0;
     valuesDue = false;
 
     out.firstSlot = 0;
     out.lastSlot = -1;
     out.measuredSlots = 0;
     out.momentary = out.shortTerm = out.momentaryMax = out.shortTermMax = kNoReading;
-    out.integrated = out.dialog = out.leqm = kNoReading;
+    out.momentaryLeqm = out.shortTermLeqm = out.momentaryLeqmMax = out.shortTermLeqmMax = kNoReading;
+    out.integrated = out.dialog = out.leqm = out.dialogLeqm = kNoReading;
     out.range = -1;
     out.truePeakMax = 0;
     out.dialogShare = 0;
@@ -144,44 +146,55 @@ void LoudnessMeter::endBlock() {
 //  Per slot
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Momentary (the last 4 slots = 400 ms), short-term (the last 30 = 3 s), the maxima, the dialog decision, then into the
-// timeline and the history. A jump in the timeline (Timecode: the playhead moved) starts the blocks again, so a block
-// never mixes two places of the programme.
+// Momentary (the last 4 slots = 400 ms), short-term (the last 30 = 3 s), both in LUFS and in Leq(m), the maxima, the
+// dialog decision, then into the timeline and the history. A jump in the timeline (Timecode: the playhead moved) starts
+// the blocks again, so a block never mixes two places of the programme.
 void LoudnessMeter::finishSlot() {
     contiguous = currentSlot == previousSlot + 1 ? contiguous + 1 : 1;
     previousSlot = currentSlot;
-    last30[(size_t)last30Pos] = running.power / (double)running.samples;
-    last30Pos = (last30Pos + 1) % (int)last30.size();
+    lastPower[(size_t)last30Pos] = running.power / (double)running.samples;
+    lastLeq[(size_t)last30Pos] = running.leq / (double)running.samples;
+    last30Pos = (last30Pos + 1) % (int)lastPower.size();
 
     const bool fullMomentary = contiguous >= 4, fullShortTerm = contiguous >= 30;
-    const double momentary = meanOfLast(std::min(4, contiguous)), shortTerm = meanOfLast(std::min(30, contiguous));
+    const int momentarySlots = std::min(4, contiguous), shortTermSlots = std::min(30, contiguous);
+    const double momentary = meanOfLast(lastPower, momentarySlots), shortTerm = meanOfLast(lastPower, shortTermSlots);
+    const double momentaryLeqm = meanOfLast(lastLeq, momentarySlots),
+                 shortTermLeqm = meanOfLast(lastLeq, shortTermSlots);
     out.momentary = energyToLufs(momentary);
     out.shortTerm = energyToLufs(shortTerm);
-    if (fullMomentary)
+    out.momentaryLeqm = LeqM::toDb(momentaryLeqm);
+    out.shortTermLeqm = LeqM::toDb(shortTermLeqm);
+    if (fullMomentary) {
         out.momentaryMax = std::max(out.momentaryMax, out.momentary);
-    if (fullShortTerm)
+        out.momentaryLeqmMax = std::max(out.momentaryLeqmMax, out.momentaryLeqm);
+    }
+    if (fullShortTerm) {
         out.shortTermMax = std::max(out.shortTermMax, out.shortTerm);
+        out.shortTermLeqmMax = std::max(out.shortTermLeqmMax, out.shortTermLeqm);
+    }
     out.speechNow = dialogDetector.finishSlot(running.samples);
 
     SlotReading r;
     r.momentary = fullMomentary ? momentary : 0;
     r.shortTerm = fullShortTerm ? shortTerm : 0;
     r.leqm = running.leq / (double)running.samples;
+    r.shortTermLeqm = fullShortTerm ? shortTermLeqm : 0;
     r.truePeak = (float)running.truePeak;
     r.used = true;
     r.dialog = out.speechNow;
     store(currentSlot, r);
-    history.add(momentary);
+    history.add({momentary, momentaryLeqm});
     running = {};
     valuesDue = true;
 }
 
 // from the newest slot back
-double LoudnessMeter::meanOfLast(int slots) const {
-    const int size = (int)last30.size();
+double LoudnessMeter::meanOfLast(const Last30& values, int slots) const {
+    const int size = (int)values.size();
     double sum = 0;
     for (int i = 1; i <= slots; i++)
-        sum += last30[(size_t)((last30Pos - i + size) % size)];
+        sum += values[(size_t)((last30Pos - i + size) % size)];
     return sum / slots;
 }
 
@@ -195,6 +208,7 @@ void LoudnessMeter::store(long long slot, const SlotReading& now) {
         if (kept.dialog) {
             dialogBlocks.remove(kept.momentary);
             dialogSlots--;
+            dialogLeqTotal -= kept.leqm;
         }
         leqTotal -= kept.leqm;
         out.measuredSlots--;
@@ -205,6 +219,7 @@ void LoudnessMeter::store(long long slot, const SlotReading& now) {
     if (now.dialog) {
         dialogBlocks.add(now.momentary);
         dialogSlots++;
+        dialogLeqTotal += now.leqm;
     }
     leqTotal += now.leqm;
     out.measuredSlots++;
@@ -234,7 +249,7 @@ SlotReading LoudnessMeter::slotAt(long long slot) const {
 //   dialog-gated   mean of the momentary blocks found to be dialog (above -70 LUFS)
 //   loudness range from the short-term values above -70 LUFS and above (their mean - 20 LU): 95th minus 10th percentile
 //                  (EBU Tech 3342)
-//   Leq(m)         mean of all slots, without a gate (2026-12-18)
+//   Leq(m)         mean of all slots, without a gate (2026-12-18); for the dialog the mean of the slots with dialog
 void LoudnessMeter::updateValues() {
     const auto momentaryAll = momentaryBlocks.above(0);
     out.integrated =
@@ -249,6 +264,7 @@ void LoudnessMeter::updateValues() {
     out.range = ranged ? shortTermBlocks.spread(gate, 0.1, 0.95) : -1;
 
     out.leqm = out.measuredSlots > 0 ? LeqM::toDb(std::max(0.0, leqTotal) / out.measuredSlots) : kNoReading;
+    out.dialogLeqm = dialogSlots > 0 ? LeqM::toDb(std::max(0.0, dialogLeqTotal) / dialogSlots) : kNoReading;
     valuesDue = false;
 }
 

@@ -18,14 +18,15 @@
 
 namespace bn {
 
-// One slot, 32 bytes (2026-12-23: before, every value had a list of its own; together, one slot is one place in memory)
+// One slot, 40 bytes (2026-12-23: before, every value had a list of its own; together, one slot is one place in memory)
 struct SlotReading {
-    double momentary = 0;  // energy of the 400 ms block ending in this slot (0: not a full block yet)
-    double shortTerm = 0;  // energy of the 3 s window ending in this slot (0: not a full window yet)
-    double leqm = 0;       // M-weighted power of this slot (Leq(m), 2026-12-18)
-    float truePeak = 0;    // the highest true peak in this slot, linear
-    bool used = false;     // measured
-    bool dialog = false;   // the detector heard dialog
+    double momentary = 0;      // energy of the 400 ms block ending in this slot (0: not a full block yet)
+    double shortTerm = 0;      // energy of the 3 s window ending in this slot (0: not a full window yet)
+    double leqm = 0;           // M-weighted power of this slot (Leq(m), 2026-12-18)
+    double shortTermLeqm = 0;  // M-weighted power of the same 3 s, for the loud moments of cinema (2026-12-25)
+    float truePeak = 0;        // the highest true peak in this slot, linear
+    bool used = false;         // measured
+    bool dialog = false;       // the detector heard dialog
 };
 
 class Timeline {

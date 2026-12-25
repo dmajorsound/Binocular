@@ -6,6 +6,7 @@
 // =====================================================================================================================
 
 #include "SpecCheck.h"
+#include "ShownLoudness.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,24 +77,18 @@ CheckRow emptyRow(const char* label, const std::string& want, const char* note) 
     return r;
 }
 
-// Cinema (2026-12-18, Bernd's wish for Leq(m) for trailers): judged on Leq(m) after ISO 21727.
+// Cinema (2026-12-18, Bernd's wish for Leq(m) for trailers): judged on Leq(m) after ISO 21727. Until 2026-12-25 a
+// second row showed the integrated LUFS "for info"; it went with the change to Leq(m) throughout (Bernd's wish). The
+// LUFS value is still in the report.
 CheckRow leqmRow(const Analyzer& an, const Target& tg) {
     CheckRow r = emptyRow("Leq(m)", "max " + fixed1(tg.leqMax) + " dB", "nothing measured yet");
-    if (an.leqm <= -100)
+    if (an.leqm <= kQuietestLeqm)
         return r;
     const double over = an.leqm - tg.leqMax;
     r.got = fixed1(an.leqm) + " dB";
     r.diff = withSign(over, " dB");
     r.light = over > 0 ? Light::red : Light::green;
     r.note = over > 0 ? "too loud for the cinema limit, turn down " + fixed1(over) + " dB" : "under the cinema limit";
-    return r;
-}
-
-// Cinema has no LUFS spec, so there the LUFS value is shown for information only.
-CheckRow integratedInfoRow(const Analyzer& an) {
-    CheckRow r = emptyRow("Integrated", "info only", "cinema is judged in Leq(m), not in LUFS");
-    if (an.integrated > kAbsoluteGate)
-        r.got = fixed1(an.integrated) + " LUFS";
     return r;
 }
 
@@ -136,7 +131,7 @@ CheckRow truePeakRow(const Analyzer& an, const Target& tg) {
     if (an.truePeakMax <= 0.000001)
         return r;
     const double tp = peakToDb(an.truePeakMax);
-    const bool over = tp > tg.peak, cinema = tg.leqMax != 0;
+    const bool over = tp > tg.peak, cinema = tg.cinema();
     r.got = fixed1(tp) + " dBTP";
     r.diff = withSign(tp - tg.peak, " dB");
     r.light = over ? Light::red : Light::green;
@@ -188,12 +183,7 @@ CheckRow dialogRow(const Analyzer& an) {
 // set one), loudness range (advice, not for short-form), the dialog share (dialog-gated specs).
 SpecResult checkSpec(const Analyzer& an, const Target& tg) {
     SpecResult res;
-    if (tg.leqMax != 0) {
-        res.rows.push_back(leqmRow(an, tg));
-        res.rows.push_back(integratedInfoRow(an));
-    } else {
-        res.rows.push_back(programmeRow(an, tg));
-    }
+    res.rows.push_back(tg.cinema() ? leqmRow(an, tg) : programmeRow(an, tg));
     res.rows.push_back(truePeakRow(an, tg));
     if (tg.maxShort != 0)
         res.rows.push_back(shortTermRow(an, tg));
@@ -240,8 +230,9 @@ std::vector<Outlier> findOutliers(const Analyzer& an, const Target& tg, int* tot
     const auto truePeak = [](const SlotReading& r) {
         return peakToDb(r.truePeak);
     };
-    const auto shortTerm = [](const SlotReading& r) {
-        return energyToLufs(r.shortTerm);
+    const ShownLoudness shown = shownLoudness(an, tg);
+    const auto shortTerm = [&](const SlotReading& r) {
+        return shown.shortTermOf(r);
     };
 
     // each kind on its own keeps the runs of different kinds apart (they may overlap in time)
@@ -256,8 +247,8 @@ std::vector<Outlier> findOutliers(const Analyzer& an, const Target& tg, int* tot
         take(runsOver(an, OutlierKind::truePeak, tg.peak, truePeak));
         if (tg.maxShort != 0)
             take(runsOver(an, OutlierKind::shortTerm, tg.maxShort, shortTerm));
-        if (an.integrated > kAbsoluteGate)
-            take(runsOver(an, OutlierKind::loud, an.integrated + kLoudOutlierLu, shortTerm));
+        if (shown.has(shown.whole))
+            take(runsOver(an, OutlierKind::loud, shown.whole + kLoudOutlierLu, shortTerm));
     }
     std::sort(out.begin(), out.end(), [](const Outlier& a, const Outlier& b) {
         return a.firstSlot != b.firstSlot ? a.firstSlot < b.firstSlot : (int)a.kind < (int)b.kind;
@@ -271,10 +262,11 @@ std::vector<Outlier> findOutliers(const Analyzer& an, const Target& tg, int* tot
 //  The whole mix in columns
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Each column is the mean momentary energy of its slots (as the span graph does it with its steps) and the highest true
-// peak in it. A mix shorter than the columns gets one slot per column at most, so a short measurement is not stretched
-// into steps that were never measured.
-std::vector<MixColumn> mixColumns(const Analyzer& an, int columns, long long& first, long long& last) {
+// Each column is the mean momentary energy of its slots (as the span graph does it with its steps; cinema: the Leq(m)
+// of its slots) and the highest true peak in it. A mix shorter than the columns gets one slot per column at most, so a
+// short measurement is not stretched into steps that were never measured.
+std::vector<MixColumn> mixColumns(const Analyzer& an, const Target& tg, int columns, long long& first,
+                                  long long& last) {
     first = 0;
     last = -1;
     if (!an.hasSlots() || columns <= 0)
@@ -282,6 +274,7 @@ std::vector<MixColumn> mixColumns(const Analyzer& an, int columns, long long& fi
     first = an.firstKeptSlot();
     last = an.lastSlot;
 
+    const ShownLoudness shown = shownLoudness(an, tg);
     const long long slots = last - first + 1;
     std::vector<MixColumn> cols((size_t)std::min<long long>(columns, slots));
     const long long n = (long long)cols.size();
@@ -291,13 +284,17 @@ std::vector<MixColumn> mixColumns(const Analyzer& an, int columns, long long& fi
         double energy = 0, blocks = 0, peak = 0;
         for (long long s = from; s < to; s++) {
             const auto r = an.slotAt(s);
-            if (r.momentary > 0) {
-                energy += r.momentary;
+            const double power = tg.cinema() ? r.leqm : r.momentary;
+            if (power > 0) {
+                energy += power;
                 blocks += 1;
             }
             peak = std::max(peak, (double)r.truePeak);
         }
-        cols[(size_t)c].lufs = energyToLufs(blocks > 0 ? energy / blocks : 0);
+        const double mean = blocks > 0 ? energy / blocks : 0,
+                     level = tg.cinema() ? LeqM::toDb(mean) : energyToLufs(mean);
+        if (shown.has(level))
+            cols[(size_t)c].level = level;
         cols[(size_t)c].peakDb = peakToDb(peak);
     }
     return cols;

@@ -115,10 +115,18 @@ String BinocularEditor::headerHelp(int id) const {
 String BinocularEditor::stripHelp(int id) const {
     switch (id) {
     case hStrip0:
-        return "Momentary: the loudness of the last 400 ms. Click for the loudness page. R starts a new measurement.";
+        return String(shown.cinema ? "Momentary: the Leq(m) of the last 400 ms."
+                                   : "Momentary: the loudness of the last 400 ms.") +
+               " Click for the loudness page. R starts a new measurement.";
     case hStrip0 + 1:
-        return "Short-term: the loudness of the last 3 seconds. Click for the loudness page.";
+        return String(shown.cinema ? "Short-term: the Leq(m) of the last 3 seconds."
+                                   : "Short-term: the loudness of the last 3 seconds.") +
+               " Click for the loudness page.";
     case hStrip0 + 2:
+        if (shown.cinema)
+            return "Overall: the Leq(m) of everything measured since the last reset, pauses included (ISO 21727). R "
+                   "starts "
+                   "a new measurement.";
         return "Integrated: everything measured since the last reset" +
                String(an.channels >= 6 ? " (all of the 5.1, surrounds +1.5 dB, no LFE)" : "") +
                ", with the EBU R128 gates. R starts a new measurement.";
@@ -394,7 +402,8 @@ String BinocularEditor::loudnessHelp(int id) const {
     switch (id) {
     // ---- numbers
     case hReading0 + 3:
-        return "Dialog: the loudness of the parts Binocular hears as dialog, and their share. Its own detector, close "
+        return String(shown.cinema ? "Dialog: the Leq(m)" : "Dialog: the loudness") +
+               " of the parts Binocular hears as dialog, and their share. Its own detector, close "
                "to Dolby's, not the same.";
     case hReading0 + 4:
         return verdict.range.sentence +
@@ -414,19 +423,26 @@ String BinocularEditor::loudnessHelp(int id) const {
     case hHistory:
         return proc.isOn(bn::pWholeMix)
                    ? "Whole mix: everything measured, start on the left. Red marks true peak overs, amber loud moments."
-                   : "History: loudness over time, now on the right. Mouse wheel zooms the scale, Shift-wheel the time "
-                     "span.";
+                   : String(shown.cinema ? "History: Leq(m) over time, amber above the limit,"
+                                         : "History: loudness over time,") +
+                         " now on the right. Mouse wheel zooms the scale, Shift-wheel the time "
+                         "span.";
     case hLoudScale:
-        return "Loudness scale: mouse wheel zooms (12 to 48 LU around the target). Double-click: 32 LU.";
+        return shown.cinema ? "Leq(m) scale: mouse wheel zooms (12 to 48 dB around the limit). Double-click: 32 dB."
+                            : "Loudness scale: mouse wheel zooms (12 to 48 LU around the target). Double-click: 32 LU.";
 
     // ---- meters
     case hReading0:
-        return "Momentary: the loudness of the last 400 ms. The M meter next to the graph shows it too.";
+        return String(shown.cinema ? "Momentary: the Leq(m) of the last 400 ms."
+                                   : "Momentary: the loudness of the last 400 ms.") +
+               " The M meter next to the graph shows it too.";
     case hReading0 + 1:
-        return "Short-term: the loudness of the last 3 seconds. The S meter next to the graph shows it too.";
+        return String(shown.cinema ? "Short-term: the Leq(m) of the last 3 seconds."
+                                   : "Short-term: the loudness of the last 3 seconds.") +
+               " The S meter next to the graph shows it too.";
     case hBarI:
-        return "Integrated: everything measured since the last reset, on the same scale as M and S. Hide it in the "
-               "settings.";
+        return String(shown.cinema ? "Overall Leq(m)" : "Integrated") +
+               ": everything measured since the last reset, on the same scale as M and S. Hide it in the settings.";
     case hPeaks:
         return an.channels == 8 ? "Peak meters: the eight channels in dBFS, true peak. Red is above the target's limit."
                : an.channels == 6

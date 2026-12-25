@@ -29,6 +29,7 @@
 #include <vector>
 #include "Analyzer.h"
 #include "Report.h"
+#include "ShownLoudness.h"
 #include "SpecCheck.h"
 
 static int failures = 0;
@@ -240,11 +241,48 @@ int main(int argc, char** argv) {
         check(std::fabs(c1k - 79.41) < 0.15, b);
     }
 
+    // ---- momentary, short-term and their maxima in Leq(m) (2026-12-25), on the test mix: 1 kHz on both sides reads
+    // the sine's level + 3 dB (two channels) - 5.6 dB (M) + 105 dB (the scale), so -23 dBFS is 79.4 dB, -8 is 94.4 dB
+    {
+        const auto near = [](double v, double want) {
+            return std::fabs(v - want) < 0.15;
+        };
+        const bn::ShownLoudness lufs = bn::shownLoudness(a, r128), leq = bn::shownLoudness(a, bn::kTargets[11]);
+        check(lufs.whole == a.integrated && std::string(lufs.unit) == "LUFS", "R128 is shown in LUFS");
+        check(leq.whole == a.leqm && leq.target == 85, "TASA is shown in Leq(m), against 85 dB");
+        check(near(bn::LeqM::toDb(a.slotAt(300).shortTermLeqm), 79.42), "slot at 30 s: short-term Leq(m) 79.4 dB");
+        check(near(leq.shortTermMax, 94.42),
+              "max short-term Leq(m) " + bn::fixed1(leq.shortTermMax) + " dB (want 94.4)");
+        // (the peak at 90 s fills half of its 400 ms: -0.5 dBFS less 3 dB)
+        check(near(leq.momentaryMax, 98.93),
+              "max momentary Leq(m) " + bn::fixed1(leq.momentaryMax) + " dB (want 98.9)");
+
+        // the whole mix in columns adds up to the Leq(m) of the whole
+        long long first = 0, last = 0;
+        const auto columns = bn::mixColumns(a, bn::kTargets[11], 120, first, last);
+        double power = 0;
+        for (const auto& column : columns)
+            power += std::pow(10, (column.level - bn::LeqM::kOffsetDb) / 10) / (double)columns.size();
+        check(near(bn::LeqM::toDb(power), a.leqm), "the graph's columns average to the overall Leq(m)");
+
+        // the graph's steps: the newest holds the end of the mix, -23 dBFS
+        check(near(leq.step(a, (size_t)a.newestStep), 79.42), "the span graph's newest step reads 79.4 dB");
+
+        bool loud = false;
+        for (const auto& o : bn::findOutliers(a, bn::kTargets[11]))
+            loud |= o.kind == bn::OutlierKind::loud && near(o.worst, 94.42);
+        check(loud, "TASA: the loud passage is an outlier in Leq(m)");
+    }
+
     // ---- the cinema targets: judged on Leq(m)
     {
         const bn::SpecResult tasa = bn::checkSpec(a, bn::kTargets[11]);
         check(!tasa.rows.empty() && tasa.rows[0].label == "Leq(m)", "TASA: the first row is Leq(m)");
-        check(tasa.rows.size() > 1 && tasa.rows[1].light == bn::Light::none, "TASA: integrated LUFS shown, not judged");
+        // 2026-12-25 (Bernd: cinema showed LUFS instead of Leq(m)): nothing in the check is in LUFS any more
+        bool lufs = false;
+        for (const auto& row : tasa.rows)
+            lufs |= (row.want + row.got + row.diff).find("LU") != std::string::npos;
+        check(!lufs, "TASA: no row in LUFS");
         std::printf("      the test mix: Leq(m) %.1f dB (TASA %s)\n", a.leqm, bn::lightName(tasa.rows[0].light));
         std::ofstream(dir + "/report-tasa.pdf", std::ios::binary) << bn::reportPdf(a, bn::kTargets[11], info);
     }

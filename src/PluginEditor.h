@@ -37,6 +37,7 @@
 #include "PeakMeter.h"
 #include "ReferenceCurve.h"
 #include "Report.h"
+#include "ShownLoudness.h"
 #include "Speakers.h"
 #include "SpecCheck.h"
 #include "Verdict.h"
@@ -248,10 +249,10 @@ private:
     void drawHeaderButtons(bn::Canvas& c);
     void roundButton(bn::Canvas& c, int id, float cx, float cy, bool open);
     void drawStrip(bn::Canvas& c);
-    void drawStripNumbers(bn::Canvas& c);
-    void largeReading(bn::Canvas& c, float x, float cy, const juce::String& value, const char* unit);
-    void drawPausedTag(bn::Canvas& c);
-    float drawVerdict(bn::Canvas& c);
+    float drawStripNumbers(bn::Canvas& c);
+    float largeReading(bn::Canvas& c, float x, float cy, const juce::String& value, const char* unit);
+    float drawPausedTag(bn::Canvas& c);
+    float drawVerdict(bn::Canvas& c, float taken);
     void drawSpecLight(bn::Canvas& c, float right);
     juce::uint32 lightColour(bn::Light l) const;
 
@@ -306,17 +307,16 @@ private:
     // the loudness scale of the graph and the loudness meters
     struct LoudnessScale {
         float top, bottom;             // pixels
-        double lowest, highest, step;  // LUFS, and LU between the lines
-        double target, tolerance;
-        bool judged;  // false for cinema: judged in Leq(m), so there is no LUFS target to show (2026-12-18)
+        double lowest, highest, step;  // LUFS (cinema: dB Leq(m)), and LU or dB between the lines
+        double target, tolerance;      // cinema: the limit, without a tolerance
 
         float height() const { return bottom - top; }
 
-        float y(double lufs) const {
-            return bottom - height() * (float)juce::jlimit(0.0, 1.0, (lufs - lowest) / (highest - lowest));
+        float y(double level) const {
+            return bottom - height() * (float)juce::jlimit(0.0, 1.0, (level - lowest) / (highest - lowest));
         }
 
-        bool shows(double lufs) const { return lufs > bn::kAbsoluteGate && lufs > lowest && lufs < highest; }
+        bool shows(double level) const { return level > lowest && level < highest; }
     };
 
     void drawLoudness(bn::Canvas& c);
@@ -326,11 +326,11 @@ private:
     void drawLoudnessScale(bn::Canvas& c, const LoudnessScale& s, float x, float gridWidth);
     void drawTargetLine(bn::Canvas& c, const LoudnessScale& s, float x, float w);
     void drawGraphGround(bn::Canvas& c, const LoudnessScale& s, float x, float w);
-    void drawLoudnessCurve(bn::Canvas& c, const LoudnessScale& s, float x, float w, const std::vector<double>& lufs);
-    juce::uint32 momentColour(const LoudnessScale& s, double lufs) const;
+    void drawLoudnessCurve(bn::Canvas& c, const LoudnessScale& s, float x, float w, const std::vector<double>& levels);
+    juce::uint32 loudnessColour(double level) const;
     void drawHistory(bn::Canvas& c, const LoudnessScale& s, float x, float w);
     void drawCrosshair(bn::Canvas& c, const LoudnessScale& s, float x, float w, float at, float boxTop,
-                       const juce::String& when, double lufs);
+                       const juce::String& when, double level);
     void drawLoudnessMeters(bn::Canvas& c, const LoudnessScale& s, const MeterLayout& m);
     void drawPeakMeters(bn::Canvas& c, const LoudnessScale& s, const MeterLayout& m);
     void drawLoudnessLine(bn::Canvas& c, float left, float right);
@@ -483,6 +483,7 @@ private:
     std::array<juce::Rectangle<float>, 7> listBoxes;  // one per List
 
     // ---- judged once per frame, for every part that shows it
+    bn::ShownLoudness shown{};  // the loudness readings in the measure of the target
     bn::Verdict verdict;
     bn::SpecResult spec;
 

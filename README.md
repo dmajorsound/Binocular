@@ -63,7 +63,8 @@ Every file starts with a description of what it does. The measuring part (up to 
   - `src/LeqM.*` – Leq(m) for cinema; `src/DialogDetector.*` – dialog detection for the dialog-gated value.
   - `src/Timeline.h` – a 5-hour timeline of 100 ms slots for timecode measuring; `src/HistoryGraph.*` – the graph from it.
   - `src/Scopes.*` – the traces of the goniometer and the vectorscope.
-- `src/Targets.h`, `src/SpecCheck.*` – the delivery specs and the check of a mix against them.
+- `src/Targets.h`, `src/SpecCheck.*` – the delivery specs and the check of a mix against them. `src/ShownLoudness.h` – the
+  readings in the measure of the target: LUFS, for the two cinema targets dB Leq(m) (momentary, short-term, overall, dialog).
 - `src/Report.*`, `src/ReportPdf.*`, `src/PdfPage.*` – the loudness report as CSV and PDF.
 - `src/PluginProcessor.*`, `src/Params.h` – parameters (`s1` … `s24`; `s4`, the sidechain switch, is gone), state, audio
   buses (stereo, 5.1 or 7.1).

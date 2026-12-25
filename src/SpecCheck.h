@@ -64,7 +64,7 @@ SpecResult checkSpec(const Analyzer& an, const Target& tg);
 //   truePeak   the true peak of the slot is over the target's limit
 //   shortTerm  the short-term loudness is over the target's maximum (only specs that set one, e.g. EBU R128 s1)
 //   loud       the short-term loudness is more than kLoudOutlierLu above the integrated loudness of the mix: a moment
-//              that sticks out of the mix as a whole
+//              that sticks out of the mix as a whole. Cinema (2026-12-25): the same with Leq(m), in dB.
 enum class OutlierKind {
     truePeak,
     shortTerm,
@@ -74,7 +74,7 @@ enum class OutlierKind {
 struct Outlier {
     OutlierKind kind;
     long long firstSlot, lastSlot;  // the run, in the analyzer's slots (100 ms each)
-    double worst;                   // the highest value in the run: dBTP or LUFS
+    double worst;                   // the highest value in the run: dBTP, or the measure of the target
 };
 
 // How far above the integrated loudness a short-term value must be to count as a loud outlier.
@@ -90,12 +90,12 @@ std::vector<Outlier> findOutliers(const Analyzer& an, const Target& tg, int* tot
 
 // ---- the whole mix in columns, for the graph (window and PDF)
 struct MixColumn {
-    double lufs = kNoReading;    // mean momentary loudness of the column
+    double level = kNoReading;   // the column's loudness in the measure of the target (none: too quiet to count)
     double peakDb = kNoReading;  // the highest true peak in the column, dBTP
 };
 
 // the measured range split into `columns` columns; the slot range covered is returned in first / last
-std::vector<MixColumn> mixColumns(const Analyzer& an, int columns, long long& first, long long& last);
+std::vector<MixColumn> mixColumns(const Analyzer& an, const Target& tg, int columns, long long& first, long long& last);
 
 // ---- text helpers shared by the window and the report
 std::string fixed1(double v);    // "-23.4", one decimal

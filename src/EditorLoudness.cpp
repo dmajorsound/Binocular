@@ -165,11 +165,11 @@ void BinocularEditor::drawLoudnessBar(Canvas& c, float left, float right) {
 // (2026-12-16: integrated moved to the strip; these three got its large figures).
 void BinocularEditor::drawDeliveryNumbers(Canvas& c, float left, float right, float top) {
     // the dialog's line: its verdict where the target judges the dialog, otherwise how much of the mix is dialog
-    const bool dialogFound = an.dialog > bn::kAbsoluteGate;
+    const bool dialogFound = shown.has(shown.dialog);
     String dialogNote = "--";
     if (an.measuredSlots > 0)
         dialogNote = !dialogFound       ? String("no dialog found yet")
-                     : verdict.onDialog ? verdict.head + ", " + bn::signedDecimal(an.dialog - target().lufs) + " LU"
+                     : verdict.onDialog ? verdict.head + ", " + bn::signedDecimal(shown.dialog - shown.target) + " LU"
                                         : bn::whole(an.dialogShare * 100) + " % of the time";
 
     const struct {
@@ -184,7 +184,7 @@ void BinocularEditor::drawDeliveryNumbers(Canvas& c, float left, float right, fl
         {hReading0 + 5, "TRUE PEAK MAX", an.truePeakMax > 0, bn::peakToDb(an.truePeakMax), "dBTP",
          verdict.truePeak.colour, verdict.truePeak.note},
         {hReading0 + 4, "LOUDNESS RANGE", an.range >= 0, an.range, "LU", verdict.range.colour, verdict.range.note},
-        {hReading0 + 3, "DIALOG", dialogFound, an.dialog, "LUFS",
+        {hReading0 + 3, "DIALOG", dialogFound, shown.dialog, shown.unit,
          !dialogFound       ? th.dim
          : verdict.onDialog ? verdict.loudness.colour
                             : th.muted,
@@ -217,24 +217,24 @@ void BinocularEditor::drawDeliveryNumbers(Canvas& c, float left, float right, fl
 //  Graph
 // =====================================================================================================================
 
-// the loudness scale of this frame: the chosen zoom, with the target at 80 % of the height
+// The loudness scale of this frame: the chosen zoom, with the target at 80 % of the height. Cinema (2026-12-25): the
+// limit at two thirds, because it holds for the average, so the loud moments of a trailer go well above it.
 BinocularEditor::LoudnessScale BinocularEditor::loudnessScale(float top, float bottom) const {
     static constexpr double spans[5] = {12, 18, 24, 32, 48}, steps[5] = {2, 3, 5, 10, 10};  // LU, and between lines
     const int zoom = juce::jlimit(0, 4, proc.choice(bn::pLoudZoom));
-    const bn::Target& tg = target();
+    const double above = spans[zoom] * (shown.cinema ? 1.0 / 3 : 6.0 / 32);
     LoudnessScale s;
     s.top = top;
     s.bottom = bottom;
-    s.target = tg.lufs;
-    s.tolerance = tg.tol;
-    s.lowest = tg.lufs - spans[zoom] * 26 / 32;
-    s.highest = tg.lufs + spans[zoom] * 6 / 32;
+    s.target = shown.target;
+    s.tolerance = target().tol;
+    s.lowest = shown.target + above - spans[zoom];
+    s.highest = shown.target + above;
     s.step = steps[zoom];
-    s.judged = tg.leqMax == 0;
     return s;
 }
 
-// The LUFS numbers, right-aligned at x, with a grid across the graph (gridWidth 0: no graph, no grid).
+// The numbers of the scale, right-aligned at x, with a grid across the graph (gridWidth 0: no graph, no grid).
 void BinocularEditor::drawLoudnessScale(Canvas& c, const LoudnessScale& s, float x, float gridWidth) {
     for (double v = std::ceil((s.lowest + 0.01) / s.step) * s.step; v < s.highest - 0.05; v += s.step) {
         c.colour(th.grid);
@@ -244,22 +244,20 @@ void BinocularEditor::drawLoudnessScale(Canvas& c, const LoudnessScale& s, float
             c.textR(fonts.axis, String((int)v), x - 6 * usc, s.y(v));
         }
     }
-    c.colour(s.judged ? th.mint : th.dim);
+    c.colour(th.mint);
     c.textR(fonts.axis, String((int)s.target), x - 6 * usc, s.y(s.target));
     addHit(hLoudScale, x - 34 * usc, s.top, 34 * usc, s.height());
 }
 
-// a short line at the target (none for cinema, which is not judged in LUFS)
+// a short line at the target (cinema: at the limit)
 void BinocularEditor::drawTargetLine(Canvas& c, const LoudnessScale& s, float x, float w) {
-    if (!s.judged)
-        return;
     c.colour(th.mint);
     c.rect(x, s.y(s.target) - 0.7f * usc, w, juce::jmax(c.hair, 1.4f * usc));
 }
 
 // under both graph views: the tolerance as a band, three time lines, the target and the floor
 void BinocularEditor::drawGraphGround(Canvas& c, const LoudnessScale& s, float x, float w) {
-    if (s.judged) {
+    if (s.tolerance > 0) {
         const float top = s.y(s.target + s.tolerance);
         c.colour(Theme::mix(th.panel, th.mint, th.dark ? 0.10 : 0.12));
         c.rect(x, top, w, juce::jmax(c.hair, s.y(s.target - s.tolerance) - top));
@@ -273,18 +271,18 @@ void BinocularEditor::drawGraphGround(Canvas& c, const LoudnessScale& s, float x
 }
 
 // The loudness of each moment as a clean line in the color of that moment (mint on target, amber and red louder, blue
-// quieter) over a soft fill, straight from step to step; a gap where nothing was measured. Then the integrated
-// loudness as a faint line across.
+// quieter) over a soft fill, straight from step to step; a gap where nothing was measured. Then the loudness of the
+// whole measurement as a faint line across.
 void BinocularEditor::drawLoudnessCurve(Canvas& c, const LoudnessScale& s, float x, float w,
-                                        const std::vector<double>& lufs) {
-    const int n = (int)lufs.size();
+                                        const std::vector<double>& levels) {
+    const int n = (int)levels.size();
     const float step = w / n;
     const auto has = [&](int k) {
-        return k >= 0 && k < n && lufs[(size_t)k] > bn::kNoReading;
+        return k >= 0 && k < n && levels[(size_t)k] > bn::kNoReading;
     };
-    float yBefore = 0, y = has(0) ? s.y(lufs[0]) : 0;
+    float yBefore = 0, y = has(0) ? s.y(levels[0]) : 0;
     for (int k = 0; k < n; k++) {
-        const float yNext = has(k + 1) ? s.y(lufs[(size_t)k + 1]) : y;
+        const float yNext = has(k + 1) ? s.y(levels[(size_t)k + 1]) : y;
         if (has(k)) {
             // from the middle to the step before, over this step, to the middle to the next
             const float yLeft = has(k - 1) ? (y + yBefore) / 2 : y, yRight = (y + yNext) / 2;
@@ -294,7 +292,7 @@ void BinocularEditor::drawLoudnessCurve(Canvas& c, const LoudnessScale& s, float
             const float yOver =
                 yRight + (yNext - yRight) * juce::jmin(1.0f, (x2 - x1) / juce::jmax(0.0001f, 0.5f * step));
 
-            const juce::uint32 colour = momentColour(s, lufs[(size_t)k]);
+            const juce::uint32 colour = loudnessColour(levels[(size_t)k]);
             c.colour(Theme::mix(th.panel, colour, th.dark ? 0.32 : 0.30));
             c.polygon({x0, s.bottom, x0, yLeft, xMid, y, x1, yRight, x2, yOver, x2, s.bottom});
             c.colour(colour);
@@ -305,16 +303,19 @@ void BinocularEditor::drawLoudnessCurve(Canvas& c, const LoudnessScale& s, float
         y = yNext;
     }
 
-    if (s.shows(an.integrated)) {
+    if (s.shows(shown.whole)) {
         c.colour(th.text, 0.55f);
-        c.hline(x, s.y(an.integrated), w);
+        c.hline(x, s.y(shown.whole), w);
     }
 }
 
-// The color of one moment in the graph. Cinema (2026-12-18): Leq(m) decides, so no moment is too loud or too quiet in
-// LUFS; showing -23 as a target would suggest a LUFS spec that does not exist for cinema.
-juce::uint32 BinocularEditor::momentColour(const LoudnessScale& s, double lufs) const {
-    return th.loudness(lufs, s.target, s.judged ? s.tolerance : 99.0);
+// The color of one moment against the target, in the graph and in the strip. Cinema (2026-12-25): amber above the
+// limit, because such a moment pulls the average up toward it, otherwise mint. Never red: the limit holds for the whole
+// programme, not for a moment.
+juce::uint32 BinocularEditor::loudnessColour(double level) const {
+    if (!shown.cinema)
+        return th.loudness(level, shown.target, target().tol);
+    return !shown.has(level) ? th.dim : level > shown.target ? th.warn : th.mint;
 }
 
 // The span view: the history of the chosen span in 360 steps, the oldest on the left.
@@ -324,8 +325,7 @@ void BinocularEditor::drawHistory(Canvas& c, const LoudnessScale& s, float x, fl
     curve.resize((size_t)n);
     for (int k = 0; k < n; k++) {
         const auto step = (size_t)((newest + 1 + k) % n);
-        const double energy = an.stepEnergy[step], count = an.stepCount[step];
-        curve[(size_t)k] = newest >= 0 && count > 0 ? bn::energyToLufs(energy / count) : bn::kNoReading;
+        curve[(size_t)k] = newest >= 0 ? shown.step(an, step) : bn::kNoReading;
     }
     drawLoudnessCurve(c, s, x, w, curve);
 
@@ -347,17 +347,17 @@ void BinocularEditor::drawHistory(Canvas& c, const LoudnessScale& s, float x, fl
 
 // A line at the pointer (at: from the graph's left edge) with a dot on the curve and a small box: when, and how loud.
 void BinocularEditor::drawCrosshair(Canvas& c, const LoudnessScale& s, float x, float w, float at, float boxTop,
-                                    const String& when, double lufs) {
+                                    const String& when, double level) {
     const float lineX = x + at;
     c.colour(th.text, 0.35f);
     c.vline(lineX, s.top, s.height());
-    if (s.shows(lufs)) {
-        c.colour(momentColour(s, lufs));
-        c.disc(lineX, s.y(lufs), 3 * usc);
+    if (s.shows(level)) {
+        c.colour(loudnessColour(level));
+        c.disc(lineX, s.y(level), 3 * usc);
     }
 
-    const bool has = lufs > bn::kNoReading;
-    const String value = has ? bn::oneDecimal(lufs) + " LUFS" : String("--");
+    const bool has = level > bn::kNoReading;
+    const String value = has ? bn::oneDecimal(level) + " " + shown.unit : String("--");
     const float boxW = juce::jmax(c.width(fonts.valueTiny, value), c.width(fonts.tiny, when)) + 14 * usc;
     float boxX = lineX + 8 * usc;
     if (boxX + boxW > x + w)
@@ -381,15 +381,15 @@ void BinocularEditor::drawCrosshair(Canvas& c, const LoudnessScale& s, float x, 
 void BinocularEditor::drawLoudnessMeters(Canvas& c, const LoudnessScale& s, const MeterLayout& m) {
     const float k = m.scale;
     c.colour(th.dim);
-    c.textC(fonts.caps, "LUFS", m.left + m.loudnessWidth / 2 * usc * k, s.top - 8 * usc);
+    c.textC(fonts.caps, shown.measure, m.left + m.loudnessWidth / 2 * usc * k, s.top - 8 * usc);
 
     float x = 0;  // units from the left edge of the block
-    const auto bar = [&](int id, const char* name, float width, double lufs, juce::uint32 colour, bool live) {
+    const auto bar = [&](int id, const char* name, float width, double level, juce::uint32 colour, bool live) {
         const float barX = m.left + x * usc * k, w = width * usc * k;
         meterTrack(c, barX, s.top, w, s.height(), 3 * usc);
-        if (lufs > s.lowest) {
+        if (level > s.lowest) {
             c.colour(colour, live ? 1.0f : 0.5f);
-            c.box(barX, s.y(lufs), w, s.bottom - s.y(lufs), 3 * usc);
+            c.box(barX, s.y(level), w, s.bottom - s.y(level), 3 * usc);
         }
         drawTargetLine(c, s, barX - 1 * usc, w + 2 * usc);
         c.colour(th.dim);
@@ -406,11 +406,11 @@ void BinocularEditor::drawLoudnessMeters(Canvas& c, const LoudnessScale& s, cons
     // short-term blue (2026-12-19, Bernd's wish, see Theme::barM). The neutral integrated bar was blue until then; it
     // is gray now so it does not look like the short-term bar.
     if (m.withIntegrated)
-        bar(hBarI, "I", MeterLayout::kIntegratedWidth, an.integrated,
-            !s.judged || verdict.onDialog ? th.muted : verdict.loudness.colour, true);
-    bar(hReading0, "M", MeterLayout::kLiveWidth, an.momentary, th.barM, measuringNow());
+        bar(hBarI, shown.cinema ? "All" : "I", MeterLayout::kIntegratedWidth, shown.whole,
+            verdict.onDialog ? th.muted : verdict.loudness.colour, true);
+    bar(hReading0, "M", MeterLayout::kLiveWidth, shown.momentary, th.barM, measuringNow());
     if (m.withShortTerm)
-        bar(hReading0 + 1, "S", MeterLayout::kLiveWidth, an.shortTerm, th.barS, measuringNow());
+        bar(hReading0 + 1, "S", MeterLayout::kLiveWidth, shown.shortTerm, th.barS, measuringNow());
 }
 
 // The true peak meters, one per channel, from 0 down to -60 dB: what came since the last frame, falling back 20 dB per
@@ -465,8 +465,8 @@ void BinocularEditor::drawLoudnessLine(Canvas& c, float left, float right) {
     const float y = uy(457 + ex), top = y - 7 * usc, h = 14 * usc;
 
     float x = left;
-    const auto maximum = [&](int id, const char* label, double lufs) {
-        const String value = lufs > bn::kAbsoluteGate ? bn::oneDecimal(lufs) : String("--");
+    const auto maximum = [&](int id, const char* label, double level) {
+        const String value = shown.has(level) ? bn::oneDecimal(level) : String("--");
         const float labelW = c.width(fonts.tiny, String(label) + " ");
         const float w = labelW + c.width(fonts.valueTiny, value);
         addHit(id, x, top, w, h);
@@ -476,10 +476,10 @@ void BinocularEditor::drawLoudnessLine(Canvas& c, float left, float right) {
         c.textL(fonts.valueTiny, value, x + labelW, y);
         x += w + 14 * usc;
     };
-    maximum(hMaxMomentary, "Max M", an.momentaryMax);
-    maximum(hMaxShort, "Max S", an.shortTermMax);
+    maximum(hMaxMomentary, "Max M", shown.momentaryMax);
+    maximum(hMaxShort, "Max S", shown.shortTermMax);
     c.colour(th.dim);
-    c.textL(fonts.tiny, "LUFS", x - 10 * usc, y);
+    c.textL(fonts.tiny, shown.unit, x - 10 * usc, y);
 
     const String measured = bn::duration(an.measuredSlots / 10) + " measured";
     const float measuredW = c.width(fonts.tiny, measured);
